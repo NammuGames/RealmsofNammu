@@ -149,16 +149,26 @@
       this._publishRoom?.({ type: 'JOIN_REJECTED', reason: 'Room is locked' }, fromPeerId);
       return;
     }
+    if (msg.gameId && this.roomGameId && msg.gameId !== this.roomGameId) {
+      this._publishRoom?.({ type: 'JOIN_REJECTED', reason: 'Wrong game room' }, fromPeerId);
+      return;
+    }
 
-    const seatCount = Math.max(1, Math.min(6, msg.localPlayerCount || 1));
+    const wasConnected = this.connections.has(fromPeerId);
+    const existing = this.peerMeta.get(fromPeerId);
+    const seatCount = (wasConnected && existing && typeof existing.localPlayerCount === 'number')
+      ? existing.localPlayerCount
+      : Math.max(1, Math.min(6, msg.localPlayerCount || 1));
     this.connections.set(fromPeerId, { peer: fromPeerId, open: true, lastSeen: Date.now() });
     this.onlinePeerIds.add(fromPeerId);
-    const existing = this.peerMeta.get(fromPeerId);
     const seatIdx = existing?.seatIndex ?? this.seatOwners.length;
+    const guestNum = existing?.guestNum || this._allocateGuestNumber?.(fromPeerId) || 1;
     this.peerMeta.set(fromPeerId, {
       name: msg.name || `Player ${seatIdx + 1}`,
       seatIndex: seatIdx,
-      localPlayerCount: seatCount
+      guestNum,
+      localPlayerCount: seatCount,
+      seatPrefs: Array.isArray(msg.seatPrefs) ? msg.seatPrefs : (existing?.seatPrefs || null)
     });
     if (!this.roomLocked) this._rebuildSeatRoster?.();
     this._broadcastRoster?.();
@@ -178,17 +188,15 @@
     this.searchStatus = 'Host Offline — Waiting...';
     global.GameState?.showToast?.(toastMsg);
 
-    // Save active Guest snapshot, close Pause/Stat/Confirm overlays, and silently despawn the Board
-    if (global.GameState?.matchStarted) {
-      global.MemoryCardManager?.saveActivePuzzleMatch?.();
-    }
+    const ad = this.getActiveGameAdapter();
+    if (ad.isMatchStarted()) ad.saveMatch?.();
     if (global.TurnConfirmPopup?.isOpen?.()) global.TurnConfirmPopup.close?.();
     if (global.StatCanvas?.isOpen?.()) global.StatCanvas.close?.({ immediate: true, silent: true });
     if (global.SigilNookCanvas?.isOpen?.()) global.SigilNookCanvas.close?.({ silent: true });
     if (global.GameSettingsCanvas?.isOpen?.()) global.GameSettingsCanvas.close?.();
-    if (global.GameState?.matchStarted) {
-      global.MatchOrchestrator?.despawnBoardSilently?.(global.GameState);
-    }
+    if (global.NyxMenuAndHUD?.isOpen?.()) global.NyxMenuAndHUD.closeSetupMenu?.();
+    if (global.PolyerisMenuAndHUD?.isOpen?.()) global.PolyerisMenuAndHUD.closeSetupMenu?.();
+    if (ad.isMatchStarted()) ad.despawnMatch?.();
     if (global.RoomStatCanvas) {
       if (!global.RoomStatCanvas.isOpen?.()) {
         global.RoomStatCanvas.open?.({ origin: 'btn-nav-menu', mode: 'saved_reentry', silent: true });
@@ -219,8 +227,11 @@
   /** Called by RoomStatCanvas when clicking active "Enter Match" on a saved Host/Guest resume. */
   proto.enterLoadedMatch = async function() {
     this._awaitingEnterMatch = false;
-    if (global.GameSettingsCanvas?.isOpen?.()) {
-      global.GameSettingsCanvas.close();
+    const ad = this.getActiveGameAdapter();
+    const menu = ad.menu?.();
+    if (menu?.isOpen?.()) {
+      if (ad.id === 'puzzle') menu.close();
+      else menu.closeSetupMenu?.();
     }
     if (this.role === 'guest' && this.pendingMatchStartSnap) {
       const pending = this.pendingMatchStartSnap;

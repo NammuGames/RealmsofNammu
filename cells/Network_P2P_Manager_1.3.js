@@ -116,13 +116,17 @@
     if (this.role !== 'host' || this._applyingRemote || !this.isConnected()) return;
     this.matchStarted = true;
     this.roomLocked = true;
+    const gid = initData.gameId || this.roomGameId || this.getActiveGameId();
+    this.roomGameId = gid;
+    const ad = this.getActiveGameAdapter(gid);
     const mc = global.MemoryCardManager;
-    const matchId = mc?.activeMatchId || `match_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-    if (mc) mc.activeMatchId = matchId;
+    const curId = mc?.getActiveMatchId?.(gid);
+    const matchId = curId || `match_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    mc?.setActiveMatchId?.(matchId, gid);
     const syncId = `${this.myPeerId}:${++this._syncSeq}`;
     const payload = {
-      type: 'MATCH_START_INIT', sender: this.myPeerId, syncId, matchId, roomCode: this.roomCode,
-      matchName: this.matchName || global.GameState?.matchName || '',
+      type: 'MATCH_START_INIT', sender: this.myPeerId, syncId, matchId, gameId: gid, roomCode: this.roomCode,
+      matchName: this.matchName || ad.stateObj?.()?.matchName || '',
       hostPeerId: this.hostPeerId || this.myPeerId,
       seatOwners: this.seatOwners?.length ? this.seatOwners.slice() : undefined,
       roomSeats: this.roomSeats?.length ? this.roomSeats : undefined,
@@ -137,34 +141,44 @@
     this.roomLocked = true;
     this._awaitingEnterMatch = false;
     this.pendingMatchStartSnap = null;
+    const gid = msg.gameId || this.roomGameId || 'puzzle';
+    this.roomGameId = gid;
     if (msg.hostPeerId) this.hostPeerId = msg.hostPeerId;
     if (typeof msg.matchName === 'string' && msg.matchName) this.matchName = msg.matchName;
     if (Array.isArray(msg.seatOwners) && msg.seatOwners.length > 0) this.seatOwners = msg.seatOwners.slice();
     if (Array.isArray(msg.roomSeats) && msg.roomSeats.length > 0) this.roomSeats = msg.roomSeats;
     if (Array.isArray(msg.peers)) this.peerMeta = new Map(msg.peers);
-    if (global.HubGameLoader?.activeGameId !== 'puzzle') await global.HubGameLoader?.launchGame?.('puzzle');
-    if (global.MemoryCardManager && msg.matchId) global.MemoryCardManager.activeMatchId = msg.matchId;
+    if (global.HubGameLoader?.activeGameId !== gid) await global.HubGameLoader?.launchGame?.(gid);
+    if (global.MemoryCardManager && msg.matchId) global.MemoryCardManager.setActiveMatchId?.(msg.matchId, gid);
+    const ad = this.getActiveGameAdapter(gid);
+    const menu = ad.menu?.();
     this._applyingRemote = true;
     try {
       const startAnimated = () => {
-        if (global.GameState && this.matchName) global.GameState.matchName = this.matchName;
-        global.MatchOrchestrator?.initMatch?.(global.GameState, msg.config, { preRolled: msg, fromRemote: true });
-        global.MemoryCardManager?.saveActivePuzzleMatch?.(msg.matchId);
+        if (gid === 'puzzle') {
+          if (global.GameState && this.matchName) global.GameState.matchName = this.matchName;
+          global.MatchOrchestrator?.initMatch?.(global.GameState, msg.config, { preRolled: msg, fromRemote: true });
+          global.MemoryCardManager?.saveActivePuzzleMatch?.(msg.matchId);
+        } else if (menu?._applyRemoteMatchStartInit) {
+          menu._applyRemoteMatchStartInit(msg);
+        }
         this._updateDrawerUI();
       };
       if (global.RoomStatCanvas?.isOpen?.()) {
         global.RoomStatCanvas.close({ returnToMenu: false, immediate: false, silent: true, onDone: startAnimated });
-      } else if (global.GameSettingsCanvas?.isOpen?.()) {
-        global.GameSettingsCanvas.close(startAnimated);
+      } else if (menu?.isOpen?.()) {
+        if (gid === 'puzzle') menu.close(startAnimated);
+        else { menu.closeSetupMenu?.(); startAnimated(); }
       } else {
         startAnimated();
       }
     } finally { this._applyingRemote = false; }
   };
 
-  /** Invoked at the end of TurnManager Phase E (after tray refill & piece spawn state are finalized). */
+  /** Invoked when a turn completes (Phase E in Puzzle, or end-of-turn in Nyx/Polyeris). */
   proto.onTurnAdvancementComplete = function() {
-    const curIdx = global.GameState?.activePlayerIndex || 0;
+    const ad = this.getActiveGameAdapter();
+    const curIdx = ad.getActivePlayerIndex();
     if (this.isSeatLocal(curIdx)) this.lastLocalActivePlayerIndex = curIdx;
     if (!this._applyingRemote && this.isConnected()) {
       this.syncFullState('TURN_END');
@@ -179,6 +193,10 @@
     if (gsc?.active && (gsc.mode === 'pause' || !topTitle || topTitle === 'Root' || topTitle === 'Lobby' || topTitle === 'Host' || topTitle === 'Join')) {
       gsc.rebuildTopFrame?.();
     }
+    const nm = global.NyxMenuAndHUD;
+    if (nm?.active) { nm.buildScene?.(); nm.syncAll?.(); }
+    const pm = global.PolyerisMenuAndHUD;
+    if (pm?.active) { pm.buildScene?.(); pm.syncAll?.(); }
   };
 
   const instance = new global.NetworkP2PManagerClass();

@@ -27,6 +27,16 @@
       return;
     }
 
+    if (msg.type === 'SEAT_CUSTOMIZE' && this.role === 'host') {
+      this._handleHostSeatCustomize?.(fromPeerId, msg);
+      return;
+    }
+
+    if (msg.type === 'SEAT_TOGGLE' && this.role === 'host') {
+      this._handleHostSeatToggle?.(fromPeerId, msg);
+      return;
+    }
+
     if (msg.type === 'ROOM_LOCK_STATE' && this.role === 'guest') {
       this.roomLocked = !!msg.roomLocked;
       this._notifyLobbyUpdate?.();
@@ -40,10 +50,20 @@
 
     if (msg.type === 'ROOM_ROSTER') {
       if (this.role === 'guest') {
+        const curGid = global.HubGameLoader?.activeGameId;
+        if (msg.gameId && curGid && msg.gameId !== curGid) {
+          this.stopSearch();
+          this.leaveRoom();
+          global.GameState?.showToast?.('⚠️ Room belongs to a different game.');
+          return;
+        }
         this._onGuestConnectedToHost?.(msg.hostPeerId || fromPeerId);
-        const listed = Array.isArray(msg.seatOwners) && msg.seatOwners.includes(this.myPeerId);
-        if (!listed && !msg.roomLocked && !msg.matchStarted) this._sendHello?.();
+        const listedInSeats = Array.isArray(msg.seatOwners) && msg.seatOwners.includes(this.myPeerId);
+        const listedInPeers = Array.isArray(msg.peers) && msg.peers.some(e => Array.isArray(e) && e[0] === this.myPeerId);
+        const listedInOnline = Array.isArray(msg.onlinePeerIds) && msg.onlinePeerIds.includes(this.myPeerId);
+        if (!listedInSeats && !listedInPeers && !listedInOnline && !msg.roomLocked && !msg.matchStarted) this._sendHello?.();
       }
+      if (msg.gameId) this.roomGameId = msg.gameId;
       this.roomCode = msg.roomCode || this.roomCode;
       if (typeof msg.matchName === 'string') this.matchName = msg.matchName;
       if (msg.presetName) this.hostPresetName = msg.presetName;
@@ -63,12 +83,15 @@
         }
       }
       if (this.role === 'guest' && msg.matchStarted && msg.roomCode) {
-        const gsc = global.GameSettingsCanvas;
-        if (gsc && !gsc.selectedSavedMatchId) {
-          const matchingSave = global.MemoryCardManager?.findSaveByRoomCode?.(msg.roomCode);
-          if (matchingSave && !matchingSave.isDraft) {
-            gsc.clearArmedDraft?.();
-            gsc.selectedSavedMatchId = matchingSave.id;
+        const gid = msg.gameId || this.getActiveGameId();
+        const matchingSave = global.MemoryCardManager?.findSaveByRoomCode?.(msg.roomCode, gid);
+        if (matchingSave && !matchingSave.isDraft) {
+          if (gid === 'puzzle') {
+            const gsc = global.GameSettingsCanvas;
+            if (gsc && !gsc.selectedSavedMatchId) { gsc.clearArmedDraft?.(); gsc.selectedSavedMatchId = matchingSave.id; }
+          } else {
+            const menu = this.getActiveGameAdapter(gid).menu?.();
+            if (menu && !menu._armedMatchId) { menu._armedMatchId = matchingSave.id; }
           }
         }
       }
@@ -131,10 +154,12 @@
     }
 
     if (msg.type === 'LOG_SYNC_REQ' && this.role === 'host') {
-      const entries = global.TurnLogManager?.getEntriesAfter?.(msg.afterSeq || 0) || [];
+      const ad = this.getActiveGameAdapter(msg.gameId || this.roomGameId);
+      const lm = ad.getTurnLog?.();
+      const entries = lm?.getEntriesAfter?.(msg.afterSeq || 0) || [];
       const { snap: targetSnap, snapSeq } = this._getAuthoritativeNetSnap(false);
       this._publishRoom?.({
-        type: 'LOG_SYNC_BATCH', entries, targetSnap, snapSeq,
+        type: 'LOG_SYNC_BATCH', gameId: ad.id, entries, targetSnap, snapSeq,
         seatOwners: this.seatOwners?.length ? this.seatOwners : undefined
       }, fromPeerId);
       return;
@@ -145,22 +170,21 @@
       if (Array.isArray(msg.seatOwners) && msg.seatOwners.length > 0) {
         this.seatOwners = msg.seatOwners.slice();
       }
-      const lm = global.TurnLogManager;
-      const lp = global.TurnLogPlayer;
+      const ad = this.getActiveGameAdapter(msg.gameId || this.roomGameId);
+      const lm = ad.getTurnLog?.();
+      const lp = (lm === global.TurnLogManager) ? global.TurnLogPlayer : lm;
       const added = lm?.enqueueIncomingEntries?.(msg.entries || []) || 0;
       if (added > 0) {
         if (msg.targetSnap && lp) lp.deferredTurnSnap = msg.targetSnap;
-        if (global.GameState) {
+        if (ad.id === 'puzzle' && global.GameState) {
           global.GameState.placedThisTurn = true;
           global.GameState.isMaterialSelected = false;
         }
-        global.GameState?.syncUI?.();
-        global.UIDeckSync?.syncMaterialsTrayWithGameState?.();
-        global.BoardRenderer?.render?.();
+        ad.refreshUI?.();
       } else if (msg.targetSnap && !lm?.hasPendingEntries?.() && !lp?.active) {
         const localSeq = lm?.lastViewedSeq || 0;
         if (typeof msg.snapSeq === 'number' && localSeq > msg.snapSeq) return;
-        if (global.GameState?.matchStarted && localSeq >= (msg.snapSeq || 0)) return;
+        if (ad.isMatchStarted() && localSeq >= (msg.snapSeq || 0)) return;
         this._applyRemoteStateSync(msg.targetSnap, null, 'TURN', msg.snapSeq || 0, msg.seatOwners || null, typeof msg.snapSeq === 'number' ? msg.snapSeq : null);
       }
       return;
@@ -216,12 +240,15 @@
   proto.requestLogCatchUp = function(retriesLeft = 3) {
     if (this.role !== 'guest' || !this.isConnected()) return false;
     if (this._logCatchUpTimer) { clearTimeout(this._logCatchUpTimer); this._logCatchUpTimer = null; }
-    const afterSeq = global.TurnLogManager?.lastViewedSeq || 0;
-    const sent = this._publishRoom?.({ type: 'LOG_SYNC_REQ', afterSeq }, this.hostPeerId || '*');
+    const ad = this.getActiveGameAdapter();
+    const lm = ad.getTurnLog?.();
+    const lp = (lm === global.TurnLogManager) ? global.TurnLogPlayer : lm;
+    const afterSeq = lm?.lastViewedSeq || 0;
+    const sent = this._publishRoom?.({ type: 'LOG_SYNC_REQ', gameId: ad.id, afterSeq }, this.hostPeerId || '*');
     if (retriesLeft > 0) {
       this._logCatchUpTimer = setTimeout(() => {
         this._logCatchUpTimer = null;
-        if (this.role === 'guest' && this.isConnected() && global.TurnLogPlayer?.deferredTurnSnap && !global.TurnLogManager?.hasPendingEntries?.()) {
+        if (this.role === 'guest' && this.isConnected() && lp?.deferredTurnSnap && !lm?.hasPendingEntries?.()) {
           this.requestLogCatchUp(retriesLeft - 1);
         }
       }, 1800);
@@ -230,11 +257,11 @@
   };
 
   proto._getAuthoritativeNetSnap = function(saveFirst = false) {
-    const mc = global.MemoryCardManager;
-    const lm = global.TurnLogManager;
-    const lp = global.TurnLogPlayer;
+    const ad = this.getActiveGameAdapter();
+    const lm = ad.getTurnLog?.();
+    const lp = (lm === global.TurnLogManager) ? global.TurnLogPlayer : lm;
     const hostMaxSeq = lm?.hostLog?.length ? lm.hostLog[lm.hostLog.length - 1].seq : 0;
-    const savedSnap = saveFirst ? mc?.saveActivePuzzleMatch?.() : mc?.capturePuzzleState?.();
+    const savedSnap = saveFirst ? ad.saveMatch?.() : ad.captureNetSnap?.();
     if (this.role === 'host' && lm?.hasPendingEntries?.() && lp?.deferredTurnSnap) {
       const auth = lp.deferredTurnSnap;
       const netSnap = auth.turnLog ? { ...auth, turnLog: undefined } : auth;
@@ -246,13 +273,14 @@
 
   proto.syncFullState = function(reason = 'TURN') {
     if (!this.isConnected() || this._applyingRemote) return;
-    const lm = global.TurnLogManager;
+    const ad = this.getActiveGameAdapter();
+    const lm = ad.getTurnLog?.();
     const { snap: netSnap, hostMaxSeq, snapSeq } = this._getAuthoritativeNetSnap(true);
     if (!netSnap) return;
     const latestEntry = (reason === 'TURN_END' && lm?.hostLog?.length) ? lm.hostLog[lm.hostLog.length - 1] : null;
     const syncId = `${this.myPeerId}:${++this._syncSeq}`;
     const payload = {
-      type: 'STATE_SYNC', sender: this.myPeerId, reason, hostMaxSeq, snapSeq, syncId,
+      type: 'STATE_SYNC', sender: this.myPeerId, gameId: ad.id, reason, hostMaxSeq, snapSeq, syncId,
       seatOwners: this.seatOwners?.length ? this.seatOwners : undefined,
       snap: netSnap, logEntry: latestEntry
     };
@@ -306,6 +334,8 @@
   proto._applyRemoteStateSync = async function(snap, logEntry = null, reason = 'TURN', hostMaxSeq = 0, seatOwners = null, snapSeq = null) {
     this.matchStarted = true;
     this.roomLocked = true;
+    const targetGid = snap?.game || logEntry?.gameId || this.roomGameId || this.getActiveGameId();
+    if (targetGid) this.roomGameId = targetGid;
     if (this.role === 'guest' && Array.isArray(seatOwners) && seatOwners.length > 0) {
       this.seatOwners = seatOwners.slice();
     }
@@ -314,20 +344,19 @@
       this._notifyLobbyUpdate?.();
       return;
     }
-    if (global.HubGameLoader?.activeGameId !== 'puzzle') {
-      await global.HubGameLoader?.launchGame?.('puzzle');
+    if (global.HubGameLoader?.activeGameId !== targetGid) {
+      await global.HubGameLoader?.launchGame?.(targetGid);
     }
-    const lm = global.TurnLogManager;
-    const lp = global.TurnLogPlayer;
+    const ad = this.getActiveGameAdapter(targetGid);
+    const lm = ad.getTurnLog?.();
+    const lp = (lm === global.TurnLogManager) ? global.TurnLogPlayer : lm;
     if (logEntry) {
       if (this.role === 'host') lm?.appendHostEntry?.(logEntry);
-      if (global.GameState?.matchStarted && reason === 'TURN_END') {
+      if (ad.isMatchStarted() && reason === 'TURN_END') {
         const added = lm?.enqueueIncomingEntries?.([logEntry]) || 0;
         if (added > 0 || lp?.active || lm?.hasPendingEntries?.()) {
           if (lp) lp.deferredTurnSnap = snap;
-          global.GameState?.syncUI?.();
-          global.UIDeckSync?.syncMaterialsTrayWithGameState?.();
-          global.BoardRenderer?.render?.();
+          ad.refreshUI?.();
           this._updateDrawerUI();
           return;
         }
@@ -335,7 +364,7 @@
     }
 
     // Returning/joining player behind on Host's log catches up via Log-Show before starting turn
-    const savedLocal = snap?.roomCode ? global.MemoryCardManager?.findSaveByRoomCode?.(snap.roomCode) : null;
+    const savedLocal = snap?.roomCode ? global.MemoryCardManager?.findSaveByRoomCode?.(snap.roomCode, targetGid) : null;
     if (savedLocal?.turnLog && lm && !lm.lastViewedSeq) {
       lm.importState(savedLocal.turnLog);
     }
@@ -343,12 +372,18 @@
       if (global.RoomStatCanvas?.isOpen?.()) {
         global.RoomStatCanvas.close({ returnToMenu: false, immediate: true, silent: true });
       }
-      if (!global.GameState?.matchStarted) {
-        const preLogBase = (savedLocal && !savedLocal.isLobbyPlaceholder)
-          ? { ...savedLocal, turnPhase: 'MID_TURN', placedThisTurn: true, isMaterialSelected: false }
-          : { ...snap, boardTiles: [], activeDamageTiles: [], disease: null, turnPhase: 'MID_TURN', placedThisTurn: true, isMaterialSelected: false };
-        global.MemoryCardManager?.restorePuzzleState?.(preLogBase);
-      } else if (global.GameState) {
+      if (!ad.isMatchStarted()) {
+        if (targetGid === 'puzzle') {
+          const preLogBase = (savedLocal && !savedLocal.isLobbyPlaceholder)
+            ? { ...savedLocal, turnPhase: 'MID_TURN', placedThisTurn: true, isMaterialSelected: false }
+            : { ...snap, boardTiles: [], activeDamageTiles: [], disease: null, turnPhase: 'MID_TURN', placedThisTurn: true, isMaterialSelected: false };
+          ad.restoreNetSnap(preLogBase);
+        } else if (savedLocal && !savedLocal.isLobbyPlaceholder) {
+          ad.restoreNetSnap(savedLocal);
+        } else {
+          ad.restoreNetSnap(snap);
+        }
+      } else if (targetGid === 'puzzle' && global.GameState) {
         global.GameState.placedThisTurn = true;
         global.GameState.isMaterialSelected = false;
       }
@@ -361,13 +396,13 @@
     const localSeq = lm?.lastViewedSeq || 0;
     const isStaleHostPreLogSnap = (this.role === 'guest') && typeof snapSeq === 'number' && localSeq > snapSeq;
     const isRedundantResume = (this.role === 'guest') && reason === 'MATCH_RESUME'
-      && !!global.GameState?.matchStarted && localSeq >= hostMaxSeq && !lm?.hasPendingEntries?.();
+      && !!ad.isMatchStarted() && localSeq >= hostMaxSeq && !lm?.hasPendingEntries?.();
     if (isStaleHostPreLogSnap || isRedundantResume) {
       if (global.RoomStatCanvas?.isOpen?.()) {
         global.RoomStatCanvas.close({ returnToMenu: false, immediate: true, silent: true });
       }
-      if (!global.GameState?.matchStarted && isStaleHostPreLogSnap && savedLocal && !savedLocal.isLobbyPlaceholder) {
-        global.MemoryCardManager?.restorePuzzleState?.(savedLocal);
+      if (!ad.isMatchStarted() && isStaleHostPreLogSnap && savedLocal && !savedLocal.isLobbyPlaceholder) {
+        ad.restoreNetSnap(savedLocal);
       }
       if (this.role === 'guest' && (reason === 'JOIN' || reason === 'MATCH_RESUME') && hostMaxSeq > localSeq) {
         this.requestLogCatchUp();
@@ -381,8 +416,12 @@
       if (global.RoomStatCanvas?.isOpen?.()) {
         global.RoomStatCanvas.close({ returnToMenu: false, immediate: true, silent: true });
       }
-      global.MemoryCardManager?.restorePuzzleState?.(snap);
-      global.MemoryCardManager?.saveActivePuzzleMatch?.(snap.id);
+      ad.restoreNetSnap(snap);
+      if (targetGid === 'puzzle') {
+        global.MemoryCardManager?.saveActivePuzzleMatch?.(snap.id);
+      } else {
+        ad.saveMatch?.();
+      }
       if (this.role === 'guest' && (reason === 'JOIN' || reason === 'MATCH_RESUME')) {
         this.requestLogCatchUp();
       }

@@ -30,7 +30,9 @@
     this.stopSearch();
     await this._cleanupTransportOnly();
     const code = (customCode || makeRoomCode(4)).toUpperCase().replace(/[^A-Z0-9]/g, '');
-    const localCount = Math.max(1, Math.min(6, opts.localPlayerCount || global.GameSettingsCanvas?.config?.playerCount || this.localPlayerCount || 1));
+    const gId = opts.gameId || this.getActiveGameId();
+    const localCount = Math.max(1, Math.min(6, opts.localPlayerCount || this.getActiveGameAdapter(gId).getLocalPlayerCount?.() || this.localPlayerCount || 1));
+    this.roomGameId = gId;
     this.localPlayerCount = localCount;
     this.hostLocalPlayerCount = localCount;
     this.myPeerId = this.myPeerId || makePeerId();
@@ -42,6 +44,7 @@
       await this.transport.connect(code, { brokerIndex: 0, allowFailover: true });
       this.role = 'host';
       this.roomCode = code;
+      this.roomGameId = gId;
       this.hostPeerId = this.myPeerId;
       this.hostOnline = true;
       this.roomLocked = !!opts.roomLocked;
@@ -140,7 +143,9 @@
     const seq = this._joinSeq;
     const keepSearching = !!opts.keepSearching;
     const isStale = () => this._joinSeq !== seq || (keepSearching && this.searchingCode !== code);
-    this.localPlayerCount = Math.max(1, Math.min(6, opts.localPlayerCount || global.GameSettingsCanvas?.config?.playerCount || this.localPlayerCount || 1));
+    if (opts.gameId) this.roomGameId = opts.gameId;
+    const curGid = this.getActiveGameId();
+    this.localPlayerCount = Math.max(1, Math.min(6, opts.localPlayerCount || this.getActiveGameAdapter(curGid).getLocalPlayerCount?.() || this.localPlayerCount || 1));
     this.myPeerId = this.myPeerId || makePeerId();
     this.searchingCode = code;
     this.searchStatus = 'Connecting to Relay...';
@@ -226,6 +231,7 @@
     await this._cleanupTransportOnly();
     this.role = 'offline';
     this.roomCode = '';
+    this.roomGameId = null;
     this.hostPeerId = null;
     this.hostOnline = false;
     this.roomLocked = false;
@@ -245,9 +251,8 @@
   };
 
   proto.closeRoomAndSave = async function() {
-    if (global.GameState?.matchStarted) {
-      global.MemoryCardManager?.saveActivePuzzleMatch?.();
-    }
+    const ad = this.getActiveGameAdapter();
+    if (ad.isMatchStarted()) ad.saveMatch?.();
     if (this.role === 'host' && this.transport?.connected) {
       await this._publishRoom({ type: 'ROOM_CLOSING' });
     }
@@ -271,6 +276,10 @@
     global.StatCanvas?.refreshIfOpen?.();
     const gsc = global.GameSettingsCanvas;
     if (gsc?.active) gsc.rebuildTopFrame?.();
+    const nm = global.NyxMenuAndHUD;
+    if (nm?.active) { nm.buildScene?.(); nm.syncAll?.(); }
+    const pm = global.PolyerisMenuAndHUD;
+    if (pm?.active) { pm.buildScene?.(); pm.syncAll?.(); }
   };
 
   proto._rebuildSeatRoster = function() {
@@ -335,20 +344,43 @@
   };
 
   proto._buildRosterPayload = function() {
-    const gsc = global.GameSettingsCanvas;
-    const wp = gsc?.getActiveWorkingPreset?.();
+    const gid = this.roomGameId || this.getActiveGameId();
+    const ad = this.getActiveGameAdapter(gid);
     const seats = this.getRoomSeats() || [];
     const matchActive = this._isMatchActive();
-    const playerCount = matchActive ? (global.GameState?.playerCount || Math.max(1, seats.length)) : Math.max(1, seats.length);
+    const playerCount = matchActive ? ad.getPlayerCount() : Math.max(1, seats.filter(s => s?.active !== false).length);
+
+    let presetName = 'Custom', matchName = this.matchName || '', matchConfig = null;
+    if (gid === 'nyx_nox_nott') {
+      const nyx = global.NyxState;
+      const p = nyx?.getActivePreset?.();
+      presetName = p?.name || 'Classic';
+      matchName = matchName || nyx?.matchName || nyx?.config?.pendingMatchName || '';
+      matchConfig = p ? { winLength: p.winLength, captureTarget: p.captureTarget, openingRadius: p.openingRadius, boardRadius: p.boardRadius, presetName } : null;
+    } else if (gid === 'polyeris') {
+      const st = global.PolyerisState;
+      const p = st?.getActivePreset?.();
+      presetName = p?.name || 'Max Rules';
+      matchName = matchName || st?.matchName || st?.config?.pendingMatchName || '';
+      matchConfig = st?.settings ? { ...st.settings, presetName } : null;
+    } else {
+      const gsc = global.GameSettingsCanvas;
+      const wp = gsc?.getActiveWorkingPreset?.();
+      presetName = wp?.name || global.GameState?.matchConfig?.presetName || 'Meditate';
+      matchName = matchName || global.GameState?.matchName || '';
+      matchConfig = wp?.match
+        ? { ...wp.match, presetName: wp.name, luckPreset: wp.luck || null, blightPreset: wp.blight || null }
+        : (global.GameState?.matchConfig || null);
+    }
+
     return {
       type: 'ROOM_ROSTER',
+      gameId: gid,
       roomCode: this.roomCode,
-      matchName: this.matchName || global.GameState?.matchName || '',
-      presetName: wp?.name || global.GameState?.matchConfig?.presetName || 'Meditate',
+      matchName,
+      presetName,
       playerCount,
-      matchConfig: wp?.match
-        ? { ...wp.match, presetName: wp.name, luckPreset: wp.luck || null, blightPreset: wp.blight || null }
-        : (global.GameState?.matchConfig || null),
+      matchConfig,
       hostPeerId: this.hostPeerId,
       roomLocked: !!this.roomLocked,
       matchStarted: matchActive,
@@ -390,6 +422,20 @@
     return true;
   };
 
+  proto.offerHostToNextPeer = function() {
+    if (this.role !== 'host') return false;
+    const targetPeerId = Array.from(this.connections.keys()).find(pid => pid && pid !== this.myPeerId);
+    if (!targetPeerId) {
+      global.GameState?.showToast?.('⚠️ No connected guest available.');
+      return false;
+    }
+    this.pendingHostOfferToPeerId = targetPeerId;
+    this._publishRoom({ type: 'HOST_OFFER', targetPeerId, fromHostPeerId: this.myPeerId }, targetPeerId);
+    global.GameState?.showToast?.('👑 Offered Host to connected device');
+    this._updateDrawerUI?.();
+    return true;
+  };
+
   proto.passHost = function(targetPeerId = null) {
     if (this.role !== 'host') return false;
     const candidates = Array.from(this.connections.keys());
@@ -399,7 +445,7 @@
       return false;
     }
     this.pendingHostOfferToPeerId = null;
-    const snap = global.MemoryCardManager?.saveActivePuzzleMatch?.() || null;
+    const snap = this.getActiveGameAdapter().saveMatch?.() || null;
     const payload = {
       type: 'HOST_HANDOFF',
       newHostPeerId: nextHostId,
@@ -423,6 +469,7 @@
     if (Array.isArray(msg.peers)) this.peerMeta = new Map(msg.peers);
     if (Array.isArray(msg.onlinePeerIds)) this.onlinePeerIds = new Set(msg.onlinePeerIds);
 
+    const ad = this.getActiveGameAdapter();
     if (this.myPeerId === nextHost) {
       this.role = 'host';
       if (global.GameState) global.GameState.roleBadge = 'Host';
@@ -435,7 +482,7 @@
       this.onlinePeerIds.add(this.myPeerId);
       this._rebuildSeatRoster();
       this._broadcastRoster();
-      if (msg.snap && global.MemoryCardManager) global.MemoryCardManager.saveActivePuzzleMatch();
+      if (msg.snap) ad.saveMatch?.();
       global.GameState?.showToast?.('👑 You are now the Match Host!');
     } else {
       this.role = 'guest';

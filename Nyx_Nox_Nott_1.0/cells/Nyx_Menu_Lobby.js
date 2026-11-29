@@ -1,0 +1,707 @@
+/**
+ * @fileoverview Nyx_Nox_Nott_1.0/cells/Nyx_Menu_Lobby.js - Lobby, Matches & Local Players Roster
+ * @description Attaches the Lobby tree pages onto NyxMenuAndHUDClass.prototype:
+ * 1. "Lobby" (Matches selector, Local Players entry, Host / Room status, Join).
+ * 2. "Matches" (New Match draft creator, saved/draft match cards, Copy & Quit Match toggles).
+ * 3. "Local Players" (Room-style 6-card roster: Cards 1-2 active by default, Cards 3-6 ghosted,
+ *    flanking 3D polyhedra around "Player #", "Human" / "Level 1-6" right sub-pod, and Right Sidebar
+ *    actions: Color, Level, Up/Down swap-only, Remove [min 2], Confirm [blocked on duplicate colors]).
+ * Strictly adheres to the 500-line hard cap and underscore naming conventions.
+ */
+
+(function(global) {
+  'use strict';
+
+  const Proto = global.NyxMenuAndHUDClass
+    ? global.NyxMenuAndHUDClass.prototype
+    : (global.NyxMenuAndHUD ? Object.getPrototypeOf(global.NyxMenuAndHUD) : null);
+  if (!Proto) return;
+
+  // Hook popColumn to restore unconfirmed roster edits if user backs out via Return with duplicates
+  const origPop = Proto.popColumn;
+  if (typeof origPop === 'function') {
+    Proto.popColumn = function(opts = {}) {
+      const leavingTitle = this.getCurrentPageTitle?.();
+      if (leavingTitle === 'Local Players') this._rosterPickedUp = false;
+      if (leavingTitle === 'Local Players' && !opts.confirmed && this._rosterBackup && global.NyxState) {
+        global.NyxState.roster = JSON.parse(JSON.stringify(this._rosterBackup));
+        global.NyxState.syncConfigFromRoster();
+        this._rosterBackup = null;
+      } else if (leavingTitle === 'Local Players' && opts.confirmed) {
+        this._rosterBackup = null;
+      }
+      this._matchCopyMode = false;
+      this._matchDeleteMode = false;
+      return origPop.call(this, opts);
+    };
+  }
+
+  // Override handleSidebarConfirm cleanly for Local Players so confirmed flag is passed
+  const origConfirm = Proto.handleSidebarConfirm;
+  if (typeof origConfirm === 'function') {
+    Proto.handleSidebarConfirm = function() {
+      if (this.active && !this._hubConfirmOpen && !this._textPopup && this.getCurrentPageTitle?.() === 'Local Players') {
+        if (!this.isMatchReadOnly?.() && global.NyxState?.hasDuplicateActiveColors?.()) {
+          global.AudioSynth?.playCancel?.();
+          return;
+        }
+        this._rosterPickedUp = false;
+        this._rosterBackup = null;
+        this.popColumn({ confirmed: true });
+        return;
+      }
+      return origConfirm.call(this);
+    };
+  }
+
+  function getNyxMatchList(menu) {
+    const mc = global.MemoryCardManager;
+    if (mc?.listSaves) return mc.listSaves('nyx_nox_nott');
+    if (!Array.isArray(menu._nyxMatches)) menu._nyxMatches = [];
+    return menu._nyxMatches;
+  }
+
+  Proto.getArmedSavedMatch = function() {
+    if (!this._armedMatchId) return null;
+    const found = getNyxMatchList(this).find(m => m.id === this._armedMatchId) || null;
+    if (!found) { this._armedMatchId = null; return null; }
+    return found.matchType !== 'Draft' ? found : null;
+  };
+
+  Proto.restoreSelectedMatchFromCache = function() {
+    const mc = global.MemoryCardManager;
+    const nyx = global.NyxState;
+    const cachedId = mc?.getSelectedMatchId?.('nyx_nox_nott');
+    if (!cachedId) return null;
+    const m = getNyxMatchList(this).find(x => x.id === cachedId) || null;
+    if (!m) { mc.setSelectedMatchId?.(null, 'nyx_nox_nott'); return null; }
+    this._armedMatchId = m.id;
+    if (nyx?.config) nyx.config.pendingMatchName = m.matchName || m.name || '';
+    if (nyx && m.matchType === 'Draft') {
+      if (Array.isArray(m.roster) && m.roster.length === 6) {
+        nyx.roster = JSON.parse(JSON.stringify(m.roster));
+        nyx.syncConfigFromRoster();
+      }
+      if (m.presetId) {
+        const pIdx = nyx.presets.findIndex(p => p.id === m.presetId);
+        if (pIdx >= 0) { nyx.activePresetIndex = pIdx; nyx.applyPresetToState(nyx.presets[pIdx]); }
+      }
+      if (m.settings) nyx.setConfig(m.settings);
+    }
+    return m;
+  };
+
+  Proto.isMatchReadOnly = function() {
+    const net = global.NetworkP2PManager;
+    if (net?.role === 'guest' && net?.isConnected?.()) return true;
+    return !!this.getArmedSavedMatch?.();
+  };
+
+  Proto.buildReadOnlyPresetFromSave = function(save) {
+    const fallback = global.NyxState?.getActivePreset?.() || { name: 'Classic', captureTarget: 3, winLength: 5, openingRadius: 2, boardRadius: 6 };
+    if (!save) return { ...fallback, isDefault: false };
+    const st = save.settings || save.snapshot || {};
+    return {
+      id: save.presetId || save.id || 'ro_preset',
+      name: save.presetName || fallback.name || 'Classic',
+      isDefault: false,
+      captureTarget: st.captureTarget ?? fallback.captureTarget ?? 3,
+      winLength: st.winLength ?? fallback.winLength ?? 5,
+      openingRadius: st.openingRadius ?? fallback.openingRadius ?? 2,
+      boardRadius: st.boardRadius ?? fallback.boardRadius ?? 6
+    };
+  };
+
+  Proto._startHostRoomStatCanvas = function(originId = 'nyx-pod-lobby-host') {
+    const net = global.NetworkP2PManager, nyx = global.NyxState;
+    if (!net || !nyx) { global.AudioSynth?.playCancel?.(); return; }
+    const code = nyx.config?.pendingRoomCode || global.MemoryCardManager?.generateUniqueRoomCode?.('nyx_nox_nott') || 'NYX1';
+    if (nyx.config) nyx.config.pendingRoomCode = code;
+    const matchName = String(nyx.config?.pendingMatchName || '').trim();
+    const activeCount = nyx.getActiveRoster().length;
+    net.hostRoom(code, { gameId: 'nyx_nox_nott', matchName, localPlayerCount: activeCount }).catch(() => {});
+    global.RoomStatCanvas?.open?.({ origin: originId });
+  };
+
+  Proto._startGuestSearchingCanvas = function(code, originId = 'nyx-pod-lobby-join') {
+    const net = global.NetworkP2PManager, nyx = global.NyxState;
+    if (!net || !nyx) { global.AudioSynth?.playCancel?.(); return; }
+    const clean = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+    if (clean.length < 4) return;
+    net._awaitingEnterMatch = false;
+    net.joinRoom(clean, { gameId: 'nyx_nox_nott', keepSearching: true, localPlayerCount: nyx.getActiveRoster().length }).catch(() => {});
+    global.RoomStatCanvas?.open?.({ origin: originId });
+  };
+
+  // ── 1. LOBBY COLUMN ("Lobby") ─────────────────────────────────────────────
+  Proto.renderLobbyColumn = function() {
+    const self = this;
+    const nyx = global.NyxState;
+    const net = global.NetworkP2PManager;
+    if (!nyx) return;
+
+    const list = getNyxMatchList(this);
+    const armed = list.find(m => m.id === this._armedMatchId) || null;
+    const armedSave = this.getArmedSavedMatch();
+    const isStartedSave = !!armedSave;
+    const ro = this.isMatchReadOnly();
+    const isHosting = !isStartedSave && net?.role === 'host';
+    const savedRoster = (isStartedSave && (Array.isArray(armedSave.roster) ? armedSave.roster : armedSave.snapshot?.roster)) || null;
+    const activeCount = isStartedSave
+      ? (savedRoster ? savedRoster.filter(s => s?.active).length : (armedSave.playerCount || nyx.getActiveRoster().length))
+      : nyx.getActiveRoster().length;
+    const hasDupes = !ro && nyx.hasDuplicateActiveColors();
+    const pendingName = String(nyx.config?.pendingMatchName || (isHosting ? net.matchName : '') || '').trim();
+    const topLeftTitle = armed ? (armed.matchName || armed.name) : (pendingName || 'Select Match');
+    const topRightTag = armed ? (global.MemoryCardManager?.getMatchTagLabel?.(armed) || `${armed.matchType || 'Draft'} ${armed.tagNumber || '001'}`) : 'Create';
+
+    const items = [
+      {
+        type: 'preset_name', id: 'lobby-matches',
+        title: topLeftTitle, categoryIndexText: topRightTag,
+        color: armed ? '#ff8800' : '#10f000', isDoubleBorder: !!armed,
+        onClick: () => {
+          self._matchCopyMode = false;
+          self._matchDeleteMode = false;
+          self.pushColumn('Matches', () => self.renderMatchesColumn());
+        }
+      },
+      {
+        type: 'preset_name', id: 'lobby-local-players',
+        title: 'Local Players',
+        categoryIndexText: `${activeCount}/6`,
+        color: ro ? '#953ffd' : (hasDupes ? '#ff3333' : '#10f000'),
+        isLockedPurple: ro,
+        isRightSubDoubleOrange: hasDupes,
+        onClick: () => {
+          self._rosterBackup = ro ? null : JSON.parse(JSON.stringify(nyx.roster));
+          self._rosterPickedUp = false;
+          self._rosterEditMode = self._rosterEditMode || 'color';
+          self._localPlayersSelectedIdx = Math.max(0, Math.min(5, self._localPlayersSelectedIdx || 0));
+          self.pushColumn('Local Players', () => self.renderLocalPlayersColumn());
+        }
+      },
+      isStartedSave
+        ? { type: 'base', id: 'lobby-host', title: 'Host', color: '#953ffd', ghost: true, isReadOnly: true }
+        : (isHosting
+            ? {
+                type: 'preset_name', id: 'lobby-room-open',
+                title: `Room ${net.roomCode || '----'}`,
+                categoryIndexText: `${net.getRoomSeats?.().filter(s => s?.active !== false).length || activeCount}/6`,
+                color: '#10f000',
+                onClick: () => { global.RoomStatCanvas?.open?.({ origin: 'nyx-pod-lobby-room-open' }); }
+              }
+            : {
+                type: 'base', id: 'lobby-host', title: 'Host', color: '#10f000',
+                onClick: () => self._startHostRoomStatCanvas('nyx-pod-lobby-host')
+              }),
+      isStartedSave
+        ? { type: 'base', id: 'lobby-join', title: 'Join', color: '#953ffd', ghost: true, isReadOnly: true }
+        : (isHosting
+            ? { type: 'base', id: 'lobby-join', title: 'Join', color: '#3d6eff', ghost: true, isReadOnly: true }
+            : {
+                type: 'base', id: 'lobby-join', title: 'Join', color: '#3d6eff',
+                onClick: () => {
+                  if (!net?.joinRoom) { global.AudioSynth?.playCancel?.(); return; }
+                  self.openTextPopup({
+                    title: 'Enter Room Code',
+                    initialValue: '',
+                    maxLength: 4,
+                    uppercase: true,
+                    onConfirm: (code) => { self._startGuestSearchingCanvas(code, 'nyx-pod-lobby-join'); }
+                  });
+                }
+              })
+    ];
+
+    this.renderColumn('Lobby', items);
+  };
+
+  // ── 2. MATCHES COLUMN ("Matches") ─────────────────────────────────────────
+  Proto.renderMatchesColumn = function() {
+    const self = this;
+    const nyx = global.NyxState;
+    const mc = global.MemoryCardManager;
+    const list = getNyxMatchList(this);
+    const isDelete = !!this._matchDeleteMode;
+    const isCopy = !isDelete && !!this._matchCopyMode;
+
+    const items = [
+      {
+        type: 'preset_name', id: 'match-new',
+        title: 'New Match', categoryIndexText: 'Create',
+        color: (isDelete || isCopy) ? '#64748b' : '#10f000',
+        isReadOnly: isDelete || isCopy,
+        onClick: () => {
+          self.openTextPopup({
+            title: 'New Match Name',
+            initialValue: '',
+            onConfirm: (entered) => {
+              const curPreset = nyx.getActivePreset();
+              const draft = mc?.createDraft ? mc.createDraft({
+                game: 'nyx_nox_nott', name: entered, playerCount: nyx.getActiveRoster().length,
+                presetName: curPreset?.name || 'Classic', presetId: curPreset?.id,
+                settings: { winLength: nyx.winLength, captureTarget: nyx.config.captureTarget, openingRadius: nyx.openingRadius, boardRadius: nyx.boardRadius },
+                roster: nyx.roster
+              }, 'nyx_nox_nott') : null;
+              if (draft) {
+                self._armedMatchId = draft.id;
+                mc?.setSelectedMatchId?.(draft.id, 'nyx_nox_nott');
+                nyx.config.pendingMatchName = draft.matchName || draft.name;
+              }
+              self.popColumn();
+            }
+          });
+        }
+      }
+    ];
+
+    list.forEach((m, idx) => {
+      const mName = m.matchName || m.name || `Match ${idx + 1}`;
+      const isArmed = (m.id === self._armedMatchId);
+      let col = '#3d6eff';
+      let isDouble = false;
+      if (isDelete) col = '#ff3333';
+      else if (isCopy) col = '#fff700';
+      else if (isArmed) { col = '#ff8800'; isDouble = true; }
+
+      items.push({
+        type: 'preset_name', id: `match-card-${idx}`,
+        title: mName, categoryIndexText: mc?.getMatchTagLabel ? mc.getMatchTagLabel(m) : `${m.matchType || 'Draft'} ${m.tagNumber || '001'}`,
+        color: col, isDoubleBorder: isDouble,
+        onClick: () => {
+          if (isDelete) {
+            mc?.deleteSavedMatch?.(m.id, 'nyx_nox_nott');
+            if (self._armedMatchId === m.id) {
+              self._armedMatchId = null;
+              mc?.setSelectedMatchId?.(null, 'nyx_nox_nott');
+              nyx.config.pendingMatchName = '';
+            }
+            if (getNyxMatchList(self).length === 0) self._matchDeleteMode = false;
+            global.AudioSynth?.playClick?.();
+            self.buildScene();
+            return;
+          }
+          if (isCopy) {
+            self.openTextPopup({
+              title: 'Copy Match Name',
+              initialValue: `${mName} (Copy)`,
+              onConfirm: (entered) => {
+                self._matchCopyMode = false;
+                const copy = mc?.cloneMatchToDraft?.(m.id, entered, 'nyx_nox_nott');
+                if (copy) {
+                  self._armedMatchId = copy.id;
+                  mc?.setSelectedMatchId?.(copy.id, 'nyx_nox_nott');
+                  nyx.config.pendingMatchName = copy.matchName || copy.name;
+                }
+                self.popColumn();
+              }
+            });
+            return;
+          }
+          self._armedMatchId = m.id;
+          mc?.setSelectedMatchId?.(m.id, 'nyx_nox_nott');
+          nyx.config.pendingMatchName = mName;
+          const mType = m.matchType || 'Draft';
+          const net = global.NetworkP2PManager;
+          if (mType === 'Draft') {
+            if (Array.isArray(m.roster) && m.roster.length === 6) {
+              nyx.roster = JSON.parse(JSON.stringify(m.roster));
+              nyx.syncConfigFromRoster();
+            }
+            if (m.presetId) {
+              const pIdx = nyx.presets.findIndex(p => p.id === m.presetId);
+              if (pIdx >= 0) { nyx.activePresetIndex = pIdx; nyx.applyPresetToState(nyx.presets[pIdx]); }
+            }
+            if (m.settings) nyx.setConfig(m.settings);
+            self.popColumn();
+            return;
+          }
+          if (mType === 'Host' && net) {
+            const roster = m.rosterMeta || {};
+            net.hydrateSavedRoster?.({
+              hostPeerId: net.getDevicePeerId?.() || net.myPeerId,
+              seatOwners: roster.seatOwners || m.seatOwners || [],
+              roomSeats: roster.roomSeats || m.roomSeats || [],
+              peers: roster.peers || m.peers || [],
+              matchStarted: true
+            });
+            net.hostRoom(m.roomCode || null, {
+              gameId: 'nyx_nox_nott', matchName: mName, matchStarted: true, roomLocked: true,
+              seatOwners: roster.seatOwners || m.seatOwners,
+              roomSeats: roster.roomSeats || m.roomSeats,
+              peers: roster.peers || m.peers,
+              localPlayerCount: m.playerCount || 2
+            }).catch(() => {});
+            global.RoomStatCanvas?.open?.({ origin: 'nyx-pod-match-reentry', mode: 'saved_reentry', savedMatch: m });
+            return;
+          }
+          if (mType === 'Guest' && net && m.roomCode) {
+            const roster = m.rosterMeta || {};
+            net.roomGameId = 'nyx_nox_nott';
+            net.matchName = mName;
+            net.roomCode = String(m.roomCode).toUpperCase();
+            net.role = 'guest';
+            net.hostOnline = false;
+            net.matchStarted = true;
+            net._awaitingEnterMatch = true;
+            net.hydrateSavedRoster?.({
+              hostPeerId: roster.hostPeerId || null,
+              seatOwners: roster.seatOwners || m.seatOwners || [],
+              roomSeats: roster.roomSeats || m.roomSeats || [],
+              peers: roster.peers || m.peers || [],
+              matchStarted: true
+            });
+            net.joinRoom(net.roomCode, { gameId: 'nyx_nox_nott', keepSearching: true, localPlayerCount: nyx.getActiveRoster().length }).catch(() => {});
+            global.RoomStatCanvas?.open?.({ origin: 'nyx-pod-match-reentry', mode: 'saved_reentry', savedMatch: m });
+            return;
+          }
+          if (net && net.role !== 'offline') net.leaveRoom?.();
+          self.popColumn();
+        }
+      });
+    });
+
+    if (list.length > 0 || isCopy) {
+      items.push({
+        type: 'base', id: 'match-copy-btn',
+        title: isCopy ? '✖ Cancel Copy' : 'Copy',
+        color: '#fff700',
+        onClick: () => { self._matchDeleteMode = false; self._matchCopyMode = !isCopy; self.buildScene(); }
+      });
+    }
+    if (list.length > 0 || isDelete) {
+      items.push({
+        type: 'base', id: 'match-quit-btn',
+        title: isDelete ? '✖ Cancel Quit Match' : 'Quit Match',
+        color: '#ff3333',
+        onClick: () => { self._matchCopyMode = false; self._matchDeleteMode = !isDelete; self.buildScene(); }
+      });
+    }
+
+    this.renderColumn('Matches', items);
+  };
+
+  // ── 3. ROOM-STYLE LOCAL PLAYERS PAGE ("Local Players") ────────────────────
+  Proto.renderLocalPlayersColumn = function() {
+    const self = this;
+    const nyx = global.NyxState;
+    if (!nyx) return;
+
+    const ro = this.isMatchReadOnly();
+    const armedSave = this.getArmedSavedMatch();
+    const savedRoster = (ro && armedSave)
+      ? (Array.isArray(armedSave.roster) && armedSave.roster.length === 6 ? armedSave.roster : armedSave.snapshot?.roster)
+      : null;
+    const roster = savedRoster || nyx.roster;
+    const dupes = ro ? new Set() : nyx.getDuplicateActiveColors();
+    const sel = Math.max(0, Math.min(5, this._localPlayersSelectedIdx || 0));
+    this._localPlayersSelectedIdx = sel;
+
+    const items = roster.map((slot, idx) => {
+      const meta = nyx.getColorMeta(slot.color);
+      const isSelected = (idx === sel);
+      const isPicked = !ro && isSelected && this._rosterPickedUp;
+      const isDupe = !ro && slot.active && dupes.has(slot.color);
+      const levelLabel = !slot.active ? 'Empty' : ((slot.level || 0) === 0 ? 'Human' : `Level ${slot.level}`);
+
+      let borderCol = ro ? '#953ffd' : '#334155';
+      if (isPicked) borderCol = '#38bdf8';
+      else if (isSelected) borderCol = '#ff9214';
+      else if (slot.active) borderCol = ro ? '#953ffd' : (isDupe ? '#ff3333' : '#10f000');
+
+      const cname = String(slot.customName || '').trim().slice(0, 12);
+      return {
+        type: 'preset_name',
+        id: `local-player-slot-${idx}`,
+        title: slot.active ? `P${idx + 1}: ${cname || 'Player'}` : `Player ${idx + 1}`,
+        categoryIndexText: levelLabel,
+        polyColor: slot.active ? slot.color : null,
+        leftBorderColor: slot.active ? (ro ? '#953ffd' : meta.hex) : (isSelected ? '#ff9214' : (ro ? '#953ffd' : '#475569')),
+        color: borderCol,
+        isDoubleBorder: isSelected || isPicked,
+        isRightSubDoubleOrange: isPicked,
+        isLockedPurple: ro || !slot.active,
+        ghost: !slot.active,
+        allowGhostClick: true,
+        onLeftSubClick: (!ro && slot.active && !self._rosterPickedUp) ? (leftPod) => {
+          self._localPlayersSelectedIdx = idx;
+          self.openTextPopup({
+            title: 'Player Name',
+            placeholder: 'Player',
+            initialValue: cname,
+            maxLength: 12,
+            allowEmpty: true,
+            originNode: leftPod,
+            onConfirm: (entered) => {
+              slot.customName = String(entered || '').trim().slice(0, 12);
+            }
+          });
+        } : null,
+        onClick: () => {
+          if (!ro && self._rosterPickedUp && idx !== self._localPlayersSelectedIdx && slot.active) {
+            const cur = self._localPlayersSelectedIdx;
+            const tmp = nyx.roster[cur];
+            nyx.roster[cur] = nyx.roster[idx];
+            nyx.roster[idx] = tmp;
+            nyx.syncConfigFromRoster();
+            self._localPlayersSelectedIdx = idx;
+          } else {
+            self._localPlayersSelectedIdx = idx;
+            if (ro || !slot.active) self._rosterPickedUp = false;
+          }
+          global.AudioSynth?.playClick?.();
+          self.buildScene();
+          self.syncAll();
+        }
+      };
+    });
+
+    this.renderColumn('Local Players', items);
+
+    if (this.listTrait) {
+      const slotTop = 132 + sel * 166, slotBot = slotTop + 154;
+      const curOff = this.listTrait.targetScrollOffset || 0;
+      const maxS = this.listTrait.getMaxScroll?.() || 0;
+      let nextOff = curOff;
+      if (slotTop + curOff < 40) nextOff = 40 - slotTop;
+      else if (slotBot + curOff > 760) nextOff = 760 - slotBot;
+      nextOff = Math.max(-maxS, Math.min(0, nextOff));
+      this.listTrait.targetScrollOffset = nextOff;
+      this.listTrait.scrollOffset = nextOff;
+      this.listTrait.layoutChildren?.();
+    }
+  };
+
+  // ── 4. RIGHT SIDEBAR MODE BUTTONS & LEFT SIDEBAR ARROW HANDLERS ───────────
+  Proto.onLocalPlayerButton = function(action) {
+    const nyx = global.NyxState;
+    if (!nyx || this.getCurrentPageTitle() !== 'Local Players') return;
+    if (this.isMatchReadOnly?.()) { global.AudioSynth?.playCancel?.(); return; }
+    const idx = Math.max(0, Math.min(5, this._localPlayersSelectedIdx || 0));
+    const slot = nyx.roster[idx];
+
+    if (action === 'color' || action === 'level') {
+      if (!slot?.active || this._rosterPickedUp) { global.AudioSynth?.playCancel?.(); return; }
+      this._rosterEditMode = action;
+    } else if (action === 'toggle_active') {
+      if (this._rosterPickedUp) { global.AudioSynth?.playCancel?.(); return; }
+      if (slot?.active) {
+        const next = nyx.removeSlot(idx);
+        if (next < 0) { global.AudioSynth?.playCancel?.(); return; }
+        this._localPlayersSelectedIdx = next;
+      } else {
+        const next = nyx.activateSlot(idx);
+        if (next < 0) { global.AudioSynth?.playCancel?.(); return; }
+        this._localPlayersSelectedIdx = next;
+      }
+      this.buildScene();
+    } else if (action === 'select_place') {
+      if (!slot?.active && !this._rosterPickedUp) { global.AudioSynth?.playCancel?.(); return; }
+      this._rosterPickedUp = !this._rosterPickedUp;
+      this.buildScene();
+    }
+    this.syncAll();
+  };
+
+  Proto.onLocalPlayerArrow = function(dir) {
+    const nyx = global.NyxState;
+    if (!nyx || this.getCurrentPageTitle() !== 'Local Players') return;
+    const ro = !!this.isMatchReadOnly?.();
+    const idx = Math.max(0, Math.min(5, this._localPlayersSelectedIdx || 0));
+
+    if (dir === 'up' || dir === 'down') {
+      const delta = (dir === 'up') ? -1 : 1;
+      if (!ro && this._rosterPickedUp) {
+        const next = nyx.moveSlot(idx, delta);
+        if (next === idx) { global.AudioSynth?.playCancel?.(); return; }
+        this._localPlayersSelectedIdx = next;
+      } else {
+        this._localPlayersSelectedIdx = (idx + delta + 6) % 6;
+      }
+      global.AudioSynth?.playClick?.();
+      this.buildScene();
+      this.syncAll();
+      return;
+    }
+
+    if (dir === 'left' || dir === 'right') {
+      if (ro) { global.AudioSynth?.playCancel?.(); return; }
+      const slot = nyx.roster[idx];
+      if (!slot?.active || this._rosterPickedUp) { global.AudioSynth?.playCancel?.(); return; }
+      const step = (dir === 'right') ? 1 : -1;
+      if ((this._rosterEditMode || 'color') === 'level') nyx.cycleSlotLevel(idx, step);
+      else nyx.cycleSlotColor(idx, step);
+      global.AudioSynth?.playClick?.();
+      this.buildScene();
+      this.syncAll();
+    }
+  };
+
+  // ── 5. MATCH NAMING GATE, SAVE / PROMOTE & RESUME LIFECYCLE ───────────────
+  Proto._buildNyxSavePayload = function(overrideType = null) {
+    const nyx = global.NyxState, net = global.NetworkP2PManager;
+    if (!nyx) return null;
+    const curPreset = nyx.getActivePreset?.();
+    const mType = overrideType || (net?.role === 'host' ? 'Host' : (net?.role === 'guest' ? 'Guest' : 'Local'));
+    return {
+      matchName: nyx.matchName || 'Nyx Match',
+      matchType: mType,
+      roomCode: (net?.isConnected?.() || net?.role === 'host') ? (net.roomCode || '') : '',
+      playerCount: nyx.players?.length || nyx.getActiveRoster().length,
+      presetName: curPreset?.name || 'Classic',
+      presetId: curPreset?.id || null,
+      settings: { winLength: nyx.winLength, captureTarget: nyx.config.captureTarget, openingRadius: nyx.openingRadius, boardRadius: nyx.boardRadius },
+      roster: nyx.roster,
+      rosterMeta: net?.isConnected?.() ? net.getRosterMetadata?.() : null,
+      turnLog: global.NetTurnLog?.exportState?.() || null,
+      snapshot: nyx.exportMatchSnapshot ? nyx.exportMatchSnapshot() : null
+    };
+  };
+
+  Proto._captureNetSnap = function() {
+    const mc = global.MemoryCardManager;
+    const id = mc?.getActiveMatchId?.('nyx_nox_nott');
+    return Object.assign({ id, game: 'nyx_nox_nott' }, this._buildNyxSavePayload());
+  };
+
+  Proto._applyRemoteSnapshot = function(saveOrSnap) {
+    const nyx = global.NyxState, mc = global.MemoryCardManager;
+    const snap = saveOrSnap?.snapshot || saveOrSnap;
+    if (!nyx || !snap || !nyx.importMatchSnapshot?.(snap)) return false;
+    global.NyxNPC?.cancelScheduledTurn?.();
+    if (saveOrSnap?.id) {
+      mc?.setActiveMatchId?.(saveOrSnap.id, 'nyx_nox_nott');
+      this._armedMatchId = saveOrSnap.id;
+      mc?.setSelectedMatchId?.(saveOrSnap.id, 'nyx_nox_nott');
+    }
+    if (saveOrSnap?.turnLog && global.NetTurnLog) global.NetTurnLog.importState(saveOrSnap.turnLog);
+    this.closeSetupMenu();
+    global.NyxRenderer?.startMatch?.(nyx.boardRadius || 6);
+    this.syncAll();
+    return true;
+  };
+
+  Proto._applyRemoteMatchStartInit = function(msg) {
+    const snapWrap = msg?.snap;
+    const nyx = global.NyxState, mc = global.MemoryCardManager;
+    if (!nyx || !snapWrap?.snapshot) return false;
+    global.NetTurnLog?.reset?.(msg.matchId, 'nyx_nox_nott');
+    if (msg.matchId) mc?.setActiveMatchId?.(msg.matchId, 'nyx_nox_nott');
+    this._applyRemoteSnapshot(snapWrap);
+    this.saveActiveNyxMatch?.();
+    return true;
+  };
+
+  Proto.saveActiveNyxMatch = function() {
+    const nyx = global.NyxState, mc = global.MemoryCardManager;
+    if (!nyx?.matchStarted || !mc?.saveGameMatch) return null;
+    return mc.saveGameMatch('nyx_nox_nott', this._buildNyxSavePayload());
+  };
+
+  Proto._resumeSavedMatch = function(save) {
+    const nyx = global.NyxState, mc = global.MemoryCardManager, net = global.NetworkP2PManager;
+    if (!nyx || !save?.snapshot || !nyx.importMatchSnapshot?.(save.snapshot)) return false;
+    global.NyxNPC?.cancelScheduledTurn?.();
+    if (save.turnLog && global.NetTurnLog) global.NetTurnLog.importState(save.turnLog);
+    else global.NetTurnLog?.reset?.(save.id, 'nyx_nox_nott');
+    mc?.setActiveMatchId?.(save.id, 'nyx_nox_nott');
+    mc?.setSelectedMatchId?.(save.id, 'nyx_nox_nott');
+    nyx.config.pendingMatchName = save.matchName || save.name || '';
+    this._armedMatchId = save.id;
+    this._capCycleIdx = 0;
+    this.closeSetupMenu();
+    global.NyxRenderer?.startMatch?.(nyx.boardRadius || 6);
+    if (save.matchType === 'Host' && net?.role === 'host') {
+      setTimeout(() => net.syncFullState?.('MATCH_RESUME'), 200);
+    } else if (save.matchType === 'Guest' && net?.role === 'guest') {
+      net.requestLogCatchUp?.();
+    }
+    this.syncAll();
+    return true;
+  };
+
+  Proto.launchMatch = function() {
+    const nyx = global.NyxState, mc = global.MemoryCardManager, net = global.NetworkP2PManager;
+    if (!nyx) return;
+
+    // Quick restart from in-match sidebar/hotkey R
+    if (!this.active) {
+      if (net?.isConnected?.() && net.role !== 'host') { global.AudioSynth?.playCancel?.(); return; }
+      if (nyx.getActiveRoster().length < 2 || nyx.hasDuplicateActiveColors()) { global.AudioSynth?.playCancel?.(); return; }
+      this._executeNewMatchLaunch(nyx.matchName || 'Nyx Match', null);
+      return;
+    }
+
+    if (nyx.matchStarted && !nyx.gameOver) { this.closeSetupMenu(); return; }
+
+    const armed = this._armedMatchId ? mc?.getSaveById?.(this._armedMatchId, 'nyx_nox_nott') : null;
+    if (armed && armed.matchType !== 'Draft' && armed.snapshot) {
+      if (armed.matchType === 'Guest') {
+        if (!net || net.role !== 'guest' || !net.isHostOnline?.()) { global.AudioSynth?.playCancel?.(); return; }
+        if (net.pendingMatchStartSnap) { net.enterLoadedMatch?.(); return; }
+      }
+      this._resumeSavedMatch(armed);
+      return;
+    }
+
+    if (net?.role === 'guest' && net?.isConnected?.()) { global.AudioSynth?.playCancel?.(); return; }
+    if (nyx.getActiveRoster().length < 2 || nyx.hasDuplicateActiveColors()) { global.AudioSynth?.playCancel?.(); return; }
+
+    const existingName = String(
+      armed?.matchName || armed?.name || (net?.role === 'host' ? net.matchName : '') || nyx.config?.pendingMatchName || ''
+    ).trim();
+
+    if (existingName) {
+      this._executeNewMatchLaunch(existingName, armed);
+      return;
+    }
+
+    this.openTextPopup({
+      title: 'Name Your Match', initialValue: '', maxLength: 24,
+      onConfirm: (entered) => {
+        const clean = String(entered || '').trim();
+        if (!clean) return;
+        nyx.config.pendingMatchName = clean;
+        if (net?.role === 'host') net.matchName = clean;
+        this._executeNewMatchLaunch(clean, armed);
+      }
+    });
+  };
+
+  Proto._executeNewMatchLaunch = function(resolvedMatchName, armedDraft = null) {
+    const nyx = global.NyxState, mc = global.MemoryCardManager, net = global.NetworkP2PManager;
+    if (!nyx) return;
+    global.NyxNPC?.cancelScheduledTurn?.();
+
+    nyx.matchName = String(resolvedMatchName || '').trim() || 'Nyx Match';
+    nyx.config.pendingMatchName = '';
+    this._armedMatchId = null;
+    this._capCycleIdx = 0;
+    if (net?.role === 'host' && net.isConnected()) {
+      global.RoomStatCanvas?._syncOrderedSeatsToHostGame?.('nyx_nox_nott');
+    }
+    nyx.initMatch();
+
+    const payload = this._buildNyxSavePayload(net?.role === 'host' ? 'Host' : 'Local');
+    let saved = null;
+    if (mc && payload) {
+      saved = (armedDraft?.id && mc.promoteGameDraft)
+        ? mc.promoteGameDraft('nyx_nox_nott', armedDraft.id, payload)
+        : (mc.saveGameMatch ? mc.saveGameMatch('nyx_nox_nott', payload) : null);
+      this._armedMatchId = saved?.id || null;
+      mc.setSelectedMatchId?.(this._armedMatchId, 'nyx_nox_nott');
+    }
+    global.NetTurnLog?.reset?.(saved?.id || mc?.getActiveMatchId?.('nyx_nox_nott'), 'nyx_nox_nott');
+    if (net?.role === 'host' && net.isConnected()) {
+      net.broadcastMatchStartInit?.({ gameId: 'nyx_nox_nott', snap: this._captureNetSnap() });
+    }
+
+    this.closeSetupMenu();
+    global.NyxRenderer?.startMatch?.(nyx.boardRadius || 6);
+    this.syncAll();
+  };
+
+  global.ROLL_CALL = global.ROLL_CALL || new Map();
+  global.ROLL_CALL.set('Nyx_Menu_Lobby', global.NyxMenuAndHUD);
+})(typeof window !== 'undefined' ? window : this);

@@ -22,10 +22,21 @@
     instructW: 733, instructH: 380, instructApex: 116,
     instructTextSize: 45, instructLineHeight: 60, instructTextWidth: 800, instructTextY: -2
   };
-  const DEFAULT_PREVIEW_CONFIG = {
-    titleW: 960, titleOffsetY: 270, upperTitle: 'Puzzle Beta',
-    instructText: 'Arrange Magic Components to create Elemental Spells, and hold back the spreading Blight across solo or online arenas.'
+  const PREVIEW_CONFIGS = {
+    puzzle: {
+      titleW: 864, titleOffsetY: 288, upperTitle: 'Sigilverse',
+      instructText: 'Arrange Magic Components to create Elemental Spells, and hold back the spreading Blight.'
+    },
+    nyx_nox_nott: {
+      titleW: 864, titleOffsetY: 288, upperTitle: 'Nyx Nox Nott',
+      instructText: 'Align 5 in a row to win, or flank 2 opponent crystals to score points.'
+    },
+    polyeris: {
+      titleW: 864, titleOffsetY: 288, upperTitle: 'Polyeris',
+      instructText: 'Command an Army in this Chess/Shogi variant where you can recruit new units and claim rival Territories.'
+    }
   };
+  const DEFAULT_PREVIEW_CONFIG = PREVIEW_CONFIGS.puzzle;
 
   function wrapCanvasText(ctx, text, x, yOffset, maxWidth, lineHeight) {
     if (!text) return;
@@ -45,50 +56,95 @@
 
   class HubLaunchStagingClass {
     constructor() {
-      this.isRunning = false; this.enterQueued = false;
+      this.isRunning = false; this.enterQueued = false; this.activeGameId = 'puzzle';
       this.preloadState = 'idle'; this.preloadPct = 0;
       this.scrimNode = null; this.popupNode = null; this.upperTitleNode = null; this.instructNode = null; this.enterBtn = null;
       this.shellsNode = null;
       this._preparePromise = null; this._hubCore = null; this._originNode = null; this._keyHandler = null;
-      this.previewConfig = Object.assign({}, DEFAULT_PREVIEW_CONFIG);
+      this.titleBarLayout = { width: 864, height: 100, offsetY: 288 };
+      this.previewConfigs = {
+        puzzle: Object.assign({}, PREVIEW_CONFIGS.puzzle),
+        nyx_nox_nott: Object.assign({}, PREVIEW_CONFIGS.nyx_nox_nott),
+        polyeris: Object.assign({}, PREVIEW_CONFIGS.polyeris)
+      };
+      this.previewConfig = this.previewConfigs.puzzle;
     }
 
-    getPreviewConfig() { return Object.assign({}, this.previewConfig); }
+    getTitleBarLayout() { return Object.assign({}, this.titleBarLayout); }
+
+    setTitleBarLayout(updates = {}) {
+      if (!updates || typeof updates !== 'object') return this.getTitleBarLayout();
+      if (updates.width !== undefined) this.titleBarLayout.width = Math.max(180, Math.min(1160, Number(updates.width) || 960));
+      if (updates.height !== undefined) this.titleBarLayout.height = Math.max(36, Math.min(180, Number(updates.height) || NOOK_DETAIL.titleH));
+      if (updates.offsetY !== undefined) this.titleBarLayout.offsetY = Math.max(140, Math.min(360, Number(updates.offsetY) || 270));
+      Object.values(this.previewConfigs).forEach(c => {
+        c.titleW = this.titleBarLayout.width;
+        c.titleOffsetY = this.titleBarLayout.offsetY;
+      });
+      this._syncPreviewLayout();
+      return this.getTitleBarLayout();
+    }
+
+    getGamePreviewConfig(gameId) {
+      const target = this.previewConfigs[gameId] || this.previewConfigs.puzzle;
+      return Object.assign({}, target, {
+        titleW: this.titleBarLayout.width,
+        titleH: this.titleBarLayout.height,
+        titleOffsetY: this.titleBarLayout.offsetY
+      });
+    }
+
+    setGamePreviewConfig(gameId, updates = {}) {
+      const target = this.previewConfigs[gameId];
+      if (!target || !updates || typeof updates !== 'object') return;
+      if (updates.upperTitle !== undefined) target.upperTitle = String(updates.upperTitle);
+      if (updates.instructText !== undefined) target.instructText = String(updates.instructText);
+      if (gameId === this.activeGameId) this._hubCore?.stageNode?.updateTransforms?.();
+    }
+
+    getPreviewConfig() { return this.getGamePreviewConfig(this.activeGameId); }
 
     setPreviewConfig(updates = {}) {
       if (!updates || typeof updates !== 'object') return;
-      if (updates.titleW !== undefined) this.previewConfig.titleW = Math.max(180, Math.min(1160, Number(updates.titleW) || DEFAULT_PREVIEW_CONFIG.titleW));
-      if (updates.titleOffsetY !== undefined) this.previewConfig.titleOffsetY = Math.max(180, Math.min(355, Number(updates.titleOffsetY) || DEFAULT_PREVIEW_CONFIG.titleOffsetY));
-      if (updates.upperTitle !== undefined) this.previewConfig.upperTitle = String(updates.upperTitle);
-      if (updates.instructText !== undefined) this.previewConfig.instructText = String(updates.instructText);
-      this._syncPreviewLayout();
+      if (updates.titleW !== undefined || updates.titleH !== undefined || updates.titleOffsetY !== undefined) {
+        this.setTitleBarLayout({ width: updates.titleW, height: updates.titleH, offsetY: updates.titleOffsetY });
+      }
+      this.setGamePreviewConfig(this.activeGameId, updates);
     }
 
     _syncPreviewLayout() {
-      const cfg = this.previewConfig;
-      if (this.upperTitleNode) { this.upperTitleNode.setDimensions(cfg.titleW, NOOK_DETAIL.titleH, NOOK_DETAIL.titleApex, 'flat'); this.upperTitleNode.position.y = -cfg.titleOffsetY; }
-      if (this.enterBtn) { this.enterBtn.setDimensions(cfg.titleW, NOOK_DETAIL.titleH, NOOK_DETAIL.titleApex, 'flat'); this.enterBtn.position.y = cfg.titleOffsetY; }
+      const lay = this.titleBarLayout;
+      const apex = Math.max(8, Math.round(lay.height * (NOOK_DETAIL.titleApex / NOOK_DETAIL.titleH)));
+      if (this.upperTitleNode) { this.upperTitleNode.setDimensions(lay.width, lay.height, apex, 'flat'); this.upperTitleNode.position.y = -lay.offsetY; }
+      if (this.enterBtn) { this.enterBtn.setDimensions(lay.width, lay.height, apex, 'flat'); this.enterBtn.position.y = lay.offsetY; }
       this._hubCore?.stageNode?.updateTransforms?.();
     }
 
-    startPuzzleSequence(hubCore, originNode) {
+    startGameSequence(gameId = 'puzzle', hubCore, originNode) {
       if (this.isRunning || (this.popupNode && this.popupNode.parent)) return;
       const engine = hubCore?.ctx?.engine || global.HexUIEngine;
       const loader = hubCore?.ctx?.loader || global.HubGameLoader;
       if (!engine || !loader || !global.HexNode || !global.HexTraits) return;
+      this.activeGameId = gameId || 'puzzle';
+      this.previewConfig = this.previewConfigs[this.activeGameId] || this.previewConfigs.puzzle;
       this._hubCore = hubCore;
-      this._originNode = originNode || hubCore.branchNodes?.[1];
+      this._originNode = originNode || hubCore.branchNodes?.[this.activeGameId === 'nyx_nox_nott' ? 0 : (this.activeGameId === 'polyeris' ? 2 : 1)];
       this.enterQueued = false;
-      this.preloadState = loader.preparedGames?.has('puzzle') ? 'ready' : 'idle';
+      this.preloadState = loader.preparedGames?.has(this.activeGameId) ? 'ready' : 'idle';
       this.preloadPct = this.preloadState === 'ready' ? 100 : 0;
       this._lockHubButtons(hubCore, true);
       this._openDescriptionPopup(hubCore, engine);
       this._bindPreviewKeys();
     }
 
+    startPuzzleSequence(hubCore, originNode) {
+      return this.startGameSequence('puzzle', hubCore, originNode);
+    }
+
     async _runStep0Prepare(loader) {
+      const gameId = this.activeGameId || 'puzzle';
       if (!loader) return false;
-      if (loader.preparedGames?.has('puzzle')) {
+      if (loader.preparedGames?.has(gameId)) {
         this.preloadState = 'ready';
         this.preloadPct = 100;
         return true;
@@ -99,11 +155,11 @@
       this.preloadPct = 0;
 
       const p = (async () => {
-        const ok = await loader.prepareGame('puzzle', {
+        const ok = await loader.prepareGame(gameId, {
           timeSliced: true,
           onPercent: (pct) => { this.preloadPct = pct; }
         });
-        if (!ok) throw new Error('Puzzle prepare returned false.');
+        if (!ok) throw new Error(`Prepare failed for "${gameId}".`);
         this.preloadPct = 100;
         this.preloadState = 'ready';
         if (typeof requestAnimationFrame === 'function') {
@@ -188,9 +244,11 @@
         }
       });
 
+      const lay = this.titleBarLayout;
+      const barApex = Math.max(8, Math.round(lay.height * (NOOK_DETAIL.titleApex / NOOK_DETAIL.titleH)));
       const makeTitleBar = (id, y, inert, getLabel, getColor) => {
         const bar = new HexNode({
-          id, position: { x: 0, y }, wBase: cfg.titleW, hBase: NOOK_DETAIL.titleH, apex: NOOK_DETAIL.titleApex,
+          id, position: { x: 0, y }, wBase: lay.width, hBase: lay.height, apex: barApex,
           orientation: 'flat', inert, style: this._makeGreenFrameStyle('#000000', 0.90)
         });
         bar.addTrait({
@@ -205,9 +263,9 @@
         return bar;
       };
 
-      const upperTitleNode = makeTitleBar('hub-preview-upper-title', -cfg.titleOffsetY, true, () => self.previewConfig.upperTitle || '', () => '#ffffff');
+      const upperTitleNode = makeTitleBar('hub-preview-upper-title', -lay.offsetY, true, () => self.previewConfig.upperTitle || '', () => '#ffffff');
       const enterBtn = makeTitleBar(
-        'hub-preview-enter-btn', cfg.titleOffsetY, false,
+        'hub-preview-enter-btn', lay.offsetY, false,
         () => (self.preloadState === 'error' ? 'Retry' : (self.enterQueued ? `${self.preloadPct}%` : 'Enter')),
         () => (self.preloadState === 'error' ? '#f87171' : '#ffffff')
       );
@@ -386,20 +444,26 @@
     }
 
     async _runMenuAndButtonHandoff(hubCore, engine, beatMs) {
+      const gameId = this.activeGameId || 'puzzle';
       const loader = hubCore?.ctx?.loader || global.HubGameLoader;
-      loader?.activatePreparedGame?.('puzzle');
+      loader?.activatePreparedGame?.(gameId);
 
       engine.forceGhostSidebars = true;
-      const gsc = global.GameSettingsCanvas;
-      if (gsc && !gsc.isOpen?.()) {
-        gsc.openSetupMenu?.('btn-nav-menu', { silent: true, skipAnimation: true, initialContentAlpha: 0 });
+      const entry = global.GAME_ENTRIES?.[gameId];
+      const menuCtrl = (gameId === 'puzzle') ? global.GameSettingsCanvas : entry;
+      if (gameId === 'puzzle') {
+        if (menuCtrl && !menuCtrl.isOpen?.()) {
+          menuCtrl.openSetupMenu?.('btn-nav-menu', { silent: true, skipAnimation: true, initialContentAlpha: 0 });
+        }
+      } else {
+        menuCtrl?.openSetupMenu?.({ silent: true, skipAnimation: true, initialContentAlpha: 0 });
       }
-      const rootFrame = gsc?.getActiveFrame?.();
+      const rootFrame = menuCtrl?.getActiveFrame?.();
       if (rootFrame) {
         rootFrame.alpha = 0.0;
         rootFrame.contentAlpha = 0.0;
       }
-      global.UIDeckSync?.syncMaterialsTrayWithGameState?.();
+      if (gameId === 'puzzle') global.UIDeckSync?.syncMaterialsTrayWithGameState?.();
 
       if (engine.boardFrame) { engine.boardFrame.visible = true; engine.boardFrame.alpha = 1.0; }
       if (engine.leftSidebar) { engine.leftSidebar.visible = true; engine.leftSidebar.alpha = 1.0; engine.leftSidebar.contentAlpha = 1.0; }
@@ -448,8 +512,12 @@
       await new Promise((r) => setTimeout(r, Math.round(beatMs)));
       engine.forceGhostSidebars = false;
       engine.baseLayerInteractive = true;
-      global.UIDeckSync?.syncMaterialsTrayWithGameState?.();
-      global.BoardRenderer?.render?.();
+      if (gameId === 'puzzle') {
+        global.UIDeckSync?.syncMaterialsTrayWithGameState?.();
+        global.BoardRenderer?.render?.();
+      } else {
+        entry?.onStagedReady?.();
+      }
     }
 
     _clearFakeShells() {
@@ -464,7 +532,7 @@
       this._clearFakeShells();
       if (!hubCore) return;
       hubCore.mount(hubCore.ctx, { skipIntro: true });
-      const txt = hubCore.branchNodes?.[1]?.getTrait?.('text');
+      const txt = (this._originNode || hubCore.branchNodes?.[1])?.getTrait?.('text');
       if (txt) txt.subtitle = 'Tap To Retry';
       this._lockHubButtons(hubCore, false);
     }

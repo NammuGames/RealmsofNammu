@@ -26,6 +26,16 @@
     };
   }
 
+  function makeRegularFlatHexDims(radius) {
+    const r = Math.max(24, radius);
+    return {
+      wBase: Math.round(r),
+      hBase: Math.round(Math.sqrt(3) * r),
+      apex: Math.round(r * 0.5),
+      orientation: 'flat'
+    };
+  }
+
   class HubCoreClass {
     constructor() {
       this.ctx = null;
@@ -40,7 +50,81 @@
       this.ribbonProgress = 0.0;
       this.crownOpen = false;
       this.rootTextOffsetY = 3;
-      this.metrics = { rootR: 112, branchR: 84, rootCrownY: 96, spreadX: 225, sideY: -78, topY: -162 };
+      this.branchTitles = { nyx_nox_nott: 'Nyx Nox Nott', puzzle: 'Sigilverse', polyeris: 'Polyeris' };
+      this.branchTuning = {
+        padW: 60, padH: 60,
+        fontSize: 42, textOffsetY: 3, lineSpacing: 48,
+        angleDeg: 60, distance: 360
+      };
+      this.metrics = { rootR: 112, branchR: 84, rootCrownY: 96, spreadX: 225, sideY: -78, topY: -162, scale: 1 };
+    }
+
+    _formatBranchLabel(raw) {
+      const lines = String(raw || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+      return lines.length > 1 ? lines : (lines[0] || '');
+    }
+
+    getBranchTitle(gameId) {
+      return this.branchTitles?.[gameId] ?? '';
+    }
+
+    setBranchTitle(gameId, rawText) {
+      if (!gameId) return '';
+      this.branchTitles[gameId] = String(rawText ?? '');
+      const idx = gameId === 'nyx_nox_nott' ? 0 : (gameId === 'polyeris' ? 2 : 1);
+      const txt = this.branchNodes?.[idx]?.getTrait?.('text');
+      if (txt) txt.title = this._formatBranchLabel(this.branchTitles[gameId]);
+      if (this.stageNode) {
+        this._layoutForViewport(this.stageNode.dimensions?.wBase || 1280, this.stageNode.dimensions?.hBase || 720);
+      }
+      return this.branchTitles[gameId];
+    }
+
+    getBranchTuning() {
+      return { ...this.branchTuning };
+    }
+
+    setBranchTuning(updates = {}) {
+      const clamp = (v, lo, hi, fb) => {
+        const n = Number(v);
+        return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : fb;
+      };
+      const bt = this.branchTuning;
+      if (updates.padW !== undefined) bt.padW = clamp(updates.padW, -60, 240, bt.padW);
+      if (updates.padH !== undefined) bt.padH = clamp(updates.padH, -40, 200, bt.padH);
+      if (updates.fontSize !== undefined) bt.fontSize = clamp(updates.fontSize, 12, 56, bt.fontSize);
+      if (updates.textOffsetY !== undefined) bt.textOffsetY = clamp(updates.textOffsetY, -50, 50, bt.textOffsetY);
+      if (updates.lineSpacing !== undefined) bt.lineSpacing = clamp(updates.lineSpacing, 12, 72, bt.lineSpacing);
+      if (updates.angleDeg !== undefined) bt.angleDeg = clamp(updates.angleDeg, 10, 110, bt.angleDeg);
+      if (updates.distance !== undefined) bt.distance = clamp(updates.distance, 120, 460, bt.distance);
+      if (this.stageNode) {
+        this._layoutForViewport(this.stageNode.dimensions?.wBase || 1280, this.stageNode.dimensions?.hBase || 720);
+      }
+      return this.getBranchTuning();
+    }
+
+    _measureBranchHexDims(label, fontSize, lineSpacing, s) {
+      if (!this._measureCtx && typeof document !== 'undefined') {
+        const c = document.createElement('canvas');
+        this._measureCtx = c.getContext('2d');
+      }
+      const mCtx = this._measureCtx;
+      const lines = Array.isArray(label)
+        ? label
+        : String(label || ' ').split(/\r?\n/).filter(Boolean);
+      const safeLines = lines.length ? lines : [' '];
+      let maxW = fontSize * 2;
+      if (mCtx) {
+        const fam = global.ACTIVE_FONT_FAMILY || FONT_SCI_FAE;
+        mCtx.font = `700 ${fontSize}px ${fam}`;
+        maxW = Math.max(...safeLines.map(line => mCtx.measureText(line).width));
+      }
+      const textH = (safeLines.length - 1) * lineSpacing + fontSize;
+      const bt = this.branchTuning;
+      const wBase = Math.max(40, Math.round(maxW + bt.padW * s));
+      const hBase = Math.max(36, Math.round(textH + bt.padH * s));
+      const apex = Math.max(10, Math.round(hBase * 0.2887));
+      return { wBase, hBase, apex };
     }
 
     getRootTextOffsetY() { return this.rootTextOffsetY ?? 3; }
@@ -162,25 +246,30 @@
         outerHighlight: { enabled: false }
       });
 
-      const createBranch = (id, label, isPuzzle) => {
-        const node = new HexNode({ id, ...makeRegularPointyHexDims(84), clipContent: false, visible: false, alpha: 1, scale: 0.65, style: makeStyle(isPuzzle) });
+      const createBranch = (id, label, gameId) => {
+        const isEnabled = !!gameId;
+        const bt = this.branchTuning;
+        const node = new HexNode({ id, ...makeRegularFlatHexDims(84), clipContent: false, visible: false, alpha: 1, scale: 0.65, style: makeStyle(isEnabled) });
         node.isCustomSized = true;
-        if (isPuzzle) node.isSidebarButton = true;
+        if (isEnabled) node.isSidebarButton = true;
         node.addTrait(new TextTrait({
-          title: label, titleSize: isPuzzle ? 34 : 28,
-          titleColor: isPuzzle ? '#f8fafc' : 'rgba(203, 213, 225, 0.55)',
+          title: label,
+          titleSize: bt.fontSize,
+          lineSpacing: bt.lineSpacing,
+          offsetY: bt.textOffsetY,
+          titleColor: isEnabled ? '#f8fafc' : 'rgba(203, 213, 225, 0.55)',
           fontFamily: FONT_SCI_FAE
         }));
         node.addTrait(new ButtonTrait({
-          disabled: !isPuzzle, hoverGlowColor: '#ff9214', hoverOutline: isPuzzle, soundClick: false,
-          onClick: () => { if (isPuzzle) self._onPuzzleClicked(); }
+          disabled: !isEnabled, hoverGlowColor: '#ff9214', hoverOutline: isEnabled, soundClick: false,
+          onClick: () => { if (gameId) self._onGameClicked(gameId); }
         }));
         return node;
       };
 
-      const leftEmpty = createBranch('hub-branch-left-empty', 'Empty', false);
-      const midPuzzle = createBranch('hub-branch-puzzle', 'Puzzle', true);
-      const rightEmpty = createBranch('hub-branch-right-empty', 'Empty', false);
+      const leftNyx = createBranch('hub-branch-nyx', this._formatBranchLabel(this.branchTitles.nyx_nox_nott), 'nyx_nox_nott');
+      const midPuzzle = createBranch('hub-branch-puzzle', this._formatBranchLabel(this.branchTitles.puzzle), 'puzzle');
+      const rightPolyeris = createBranch('hub-branch-polyeris', this._formatBranchLabel(this.branchTitles.polyeris), 'polyeris');
 
       // Root node is added LAST so branch nodes visibly emerge from behind it
       const rootNode = new HexNode({
@@ -196,14 +285,14 @@
       }));
       rootNode.addTrait(new ButtonTrait({ hoverGlowColor: '#ff9214', soundClick: false, onClick: () => self._onRootClicked() }));
 
-      stageNode.addChild(leftEmpty);
+      stageNode.addChild(leftNyx);
       stageNode.addChild(midPuzzle);
-      stageNode.addChild(rightEmpty);
+      stageNode.addChild(rightPolyeris);
       stageNode.addChild(rootNode);
 
       this.stageNode = stageNode;
       this.rootNode = rootNode;
-      this.branchNodes = [leftEmpty, midPuzzle, rightEmpty];
+      this.branchNodes = [leftNyx, midPuzzle, rightPolyeris];
     }
 
     _layoutForViewport(w, h) {
@@ -219,10 +308,8 @@
       this.metrics = {
         rootR,
         branchR,
+        scale: s,
         rootCrownY: Math.round(108 * s),
-        spreadX: Math.round(235 * s),
-        sideY: Math.round(-72 * s),
-        topY: Math.round(-162 * s),
         ribbonWidth: Math.max(44, Math.round(104 * s))
       };
 
@@ -234,13 +321,19 @@
         rootText.lineSpacing = Math.max(20, Math.round(46 * s));
       }
 
-      const branchDims = makeRegularPointyHexDims(branchR);
-      this.branchNodes.forEach((b, idx) => {
-        b.setDimensions(branchDims.wBase, branchDims.hBase, branchDims.apex, 'pointy');
+      const bt = this.branchTuning;
+      const fontSize = Math.max(10, Math.round(bt.fontSize * s));
+      const lineSpacing = Math.max(10, Math.round(bt.lineSpacing * s));
+      const offsetY = Math.round(bt.textOffsetY * s);
+      this.branchNodes.forEach((b) => {
         const txt = b.getTrait('text');
         if (txt) {
-          txt.titleSize = idx === 1 ? Math.max(16, Math.round(34 * s)) : Math.max(14, Math.round(28 * s));
+          txt.titleSize = fontSize;
+          txt.lineSpacing = lineSpacing;
+          txt.offsetY = offsetY;
         }
+        const branchDims = this._measureBranchHexDims(txt?.title, fontSize, lineSpacing, s);
+        b.setDimensions(branchDims.wBase, branchDims.hBase, branchDims.apex, 'flat');
       });
 
       this._applyPositions();
@@ -256,10 +349,14 @@
       this.rootNode.position.x = 0;
       this.rootNode.position.y = rootY;
 
+      const s = m.scale || 1.0;
+      const bt = this.branchTuning;
+      const dist = bt.distance * s;
+      const rad = (bt.angleDeg * Math.PI) / 180;
       const targets = [
-        { x: -m.spreadX, y: m.sideY },
-        { x: 0, y: m.topY },
-        { x: m.spreadX, y: m.sideY }
+        { x: -dist * Math.sin(rad), y: m.rootCrownY - dist * Math.cos(rad) },
+        { x: 0,                     y: m.rootCrownY - dist },
+        { x:  dist * Math.sin(rad), y: m.rootCrownY - dist * Math.cos(rad) }
       ];
 
       this.branchNodes.forEach((b, i) => {
@@ -405,9 +502,10 @@
       });
     }
 
-    _onPuzzleClicked() {
+    _onGameClicked(gameId = 'puzzle') {
       const canClick = (this.stage === 'idle_crown') || (this.stage === 'crown_expand' && this.crownProgress >= 0.65);
       if (!canClick) return;
+      const branchIdx = gameId === 'nyx_nox_nott' ? 0 : (gameId === 'polyeris' ? 2 : 1);
       global.TweenOrchestrator?.cancel?.('hub_crown_drift');
       this.crownProgress = 1.0; this.ribbonProgress = 1.0;
       this.branchNodes.forEach((b) => { b.scale = 1.0; b.alpha = 1.0; });
@@ -415,12 +513,20 @@
       this.stage = 'preview_popup';
       global.AudioSynth?.playConfirm?.();
 
-      if (global.HubLaunchStaging?.startPuzzleSequence) {
+      if (global.HubLaunchStaging?.startGameSequence) {
+        global.HubLaunchStaging.startGameSequence(gameId, this, this.branchNodes[branchIdx]);
+        return;
+      }
+      if (gameId === 'puzzle' && global.HubLaunchStaging?.startPuzzleSequence) {
         global.HubLaunchStaging.startPuzzleSequence(this, this.branchNodes[1]);
         return;
       }
       this.unmount();
-      this.ctx?.loader?.launchGame?.('puzzle');
+      this.ctx?.loader?.launchGame?.(gameId);
+    }
+
+    _onPuzzleClicked() {
+      this._onGameClicked('puzzle');
     }
 
     _renderStageBackdrop(ctx) {

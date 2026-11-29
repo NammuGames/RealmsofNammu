@@ -14,18 +14,18 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;600;700&amp;family=Inter:wght@300;400;500;600;700&amp;family=Orbitron:wght@500;700;900&amp;family=Outfit:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="Puzzle_Test_2.4/style.css">
+  <link rel="stylesheet" href="Puzzle_Test_2.5/style.css">
   <style>
     @font-face {
       font-family: 'Sci-Fae';
-      src: url('Puzzle_Test_2.4/SciFae_Pseudo_Script_1.0.otf') format('opentype');
+      src: url('Puzzle_Test_2.5/SciFae_Pseudo_Script_1.0.otf') format('opentype');
       font-weight: 100 900;
       font-style: normal;
       font-display: swap;
     }
     @font-face {
       font-family: 'SciFaePseudoScript10';
-      src: url('Puzzle_Test_2.4/SciFae_Pseudo_Script_1.0.otf') format('opentype');
+      src: url('Puzzle_Test_2.5/SciFae_Pseudo_Script_1.0.otf') format('opentype');
       font-weight: 100 900;
       font-style: normal;
       font-display: swap;
@@ -168,9 +168,9 @@
     <div class="drawer-tabs">
       <button class="drawer-tab-btn active" data-tab="tab-game-defaults">🎮 Menu</button>
       <button class="drawer-tab-btn" data-tab="tab-ui-frames">📐 Frames</button>
-      <button class="drawer-tab-btn" data-tab="tab-warp-halo">🌀 Warp</button>
-      <button class="drawer-tab-btn" data-tab="tab-audio-mix">🔊 Audio</button>
       <button class="drawer-tab-btn" data-tab="tab-board-edit">🛠️ Edit</button>
+      <button class="drawer-tab-btn" data-tab="tab-cheto-studio">♟️ Cheto</button>
+      <button class="drawer-tab-btn" data-tab="tab-hub-tuning">🌌 Hub</button>
     </div>
 
     <div id="tab-game-defaults" class="drawer-tab-pane active">
@@ -201,27 +201,6 @@
           <div class="slider-header"><span class="slider-label">Text Y Offset</span><span id="val-hub-root-text-y" class="slider-val">3 px</span></div>
           <input type="range" id="slider-hub-root-text-y" min="-60" max="60" step="1" value="3">
         </div>
-
-        <div class="group-title" style="margin-top: 16px;">🌌 Hub Preview Canvas</div>
-        <div class="slider-row" style="margin-top: 6px;">
-          <div class="slider-header"><span class="slider-label">Title Bars Width</span><span id="val-hub-title-w" class="slider-val">960 px</span></div>
-          <input type="range" id="slider-hub-title-w" min="220" max="1160" step="2" value="960">
-        </div>
-        <div class="slider-row" style="margin-top: 6px;">
-          <div class="slider-header"><span class="slider-label">Title Bars ±Y Offset</span><span id="val-hub-title-y" class="slider-val">270 px</span></div>
-          <input type="range" id="slider-hub-title-y" min="200" max="345" step="1" value="270">
-        </div>
-        <div style="margin-top: 8px;">
-          <label for="input-hub-upper-title" style="display:block; font-size:11px; color:#94a3b8; margin-bottom:4px;">Upper Title Bar Text</label>
-          <input type="text" id="input-hub-upper-title" value="Puzzle Beta" spellcheck="false" style="width:100%; padding:6px 8px; border-radius:6px; border:1px solid rgba(56,189,248,0.35); background:rgba(15,23,42,0.85); color:#f8fafc; font-size:12px;">
-        </div>
-        <div style="margin-top: 8px;">
-          <label for="input-hub-instruct-text" style="display:block; font-size:11px; color:#94a3b8; margin-bottom:4px;">Instructions Frame Text</label>
-          <textarea id="input-hub-instruct-text" rows="4" spellcheck="false" style="width:100%; padding:6px 8px; border-radius:6px; border:1px solid rgba(56,189,248,0.35); background:rgba(15,23,42,0.85); color:#f8fafc; font-size:12px; resize:vertical;">Arrange Magic Components to create Elemental Spells, and hold back the spreading Blight across solo or online arenas.</textarea>
-        </div>
-        <button id="btn-copy-hub-preview-config" class="btn-action-primary" style="margin-top: 10px; width: 100%; justify-content: center;" title="Copy Hub Preview Canvas Configuration as JSON to Clipboard">
-          📋 Copy Hub Preview Config (JSON)
-        </button>
       </div>
     </div>
 
@@ -269,119 +248,56 @@
       </div>
     </div>
 
-    <div id="tab-warp-halo" class="drawer-tab-pane">
+    <div id="tab-cheto-studio" class="drawer-tab-pane">
       <div class="control-group">
-        <div class="group-title">🌀 Warp Halo Aesthetics</div>
-        <p style="font-size: 11px; color: #94a3b8; margin: 0 0 10px 0; line-height: 1.4;">
-          Active spell halo particle geometry, dual-layer eclipse deltas, and counter-rotating concentric bands.
-        </p>
+        <button id="btn-cheto-toggle-studio" class="btn-action-primary" style="margin-top: 0; width: 100%; justify-content: center;">
+          ♟️ Open Cheto Studio
+        </button>
+        <button id="btn-cheto-bard-mode" type="button" class="btn-action-secondary" style="margin-top: 6px; width: 100%; justify-content: center;">
+          🎵 Bard Mode: OFF
+        </button>
 
-        <div style="font-size: 11px; font-weight: 700; color: #38bdf8; text-transform: uppercase; letter-spacing: 0.5px; margin: 10px 0 4px 0; border-bottom: 1px solid rgba(56, 189, 248, 0.2); padding-bottom: 3px;">
-          Top Black Particle &amp; Tail
+        <div class="group-title" style="margin-top: 14px;">⬡ Base Player-Shape</div>
+        <div style="display: grid; grid-template-columns: 34px 1fr 34px; gap: 6px; align-items: center; margin-top: 6px;">
+          <button id="btn-cheto-base-prev" type="button" class="hud-btn" style="justify-content: center; padding: 6px 0;">◀</button>
+          <div id="lbl-cheto-base-shape" style="text-align: center; font-size: 12px; font-weight: 700; color: #f8fafc;">Triangle</div>
+          <button id="btn-cheto-base-next" type="button" class="hud-btn" style="justify-content: center; padding: 6px 0;">▶</button>
         </div>
-        <div class="slider-row" style="margin-top: 6px;">
-          <div class="slider-label"><span>Particle Orb Size</span><span id="val-warp-ball-radius" class="slider-val">2.4 px</span></div>
-          <input type="range" id="slider-warp-ball-radius" min="1.0" max="8.0" step="0.1" value="2.4">
-        </div>
-        <div class="slider-row" style="margin-top: 6px;">
-          <div class="slider-label"><span>Tail Length</span><span id="val-warp-tail-len" class="slider-val">36.0 px</span></div>
-          <input type="range" id="slider-warp-tail-len" min="4.0" max="40.0" step="0.5" value="36.0">
-        </div>
-        <div class="slider-row" style="margin-top: 6px;">
-          <div class="slider-label"><span>Tail Width</span><span id="val-warp-tail-wid" class="slider-val">2.4 px</span></div>
-          <input type="range" id="slider-warp-tail-wid" min="0.5" max="10.0" step="0.1" value="2.4">
-        </div>
-        <div class="slider-row" style="margin-top: 6px;">
-          <div class="slider-label"><span>Rear Tail Flare Angle</span><span id="val-warp-tail-ang" class="slider-val">-12°</span></div>
-          <input type="range" id="slider-warp-tail-ang" min="-45" max="45" step="1" value="-12">
-        </div>
-        <div class="slider-row" style="margin-top: 6px;">
-          <div class="slider-label"><span>Front Tail Flare Angle</span><span id="val-warp-front-tail-ang" class="slider-val">12°</span></div>
-          <input type="range" id="slider-warp-front-tail-ang" min="-45" max="45" step="1" value="12">
+        <button id="btn-cheto-base-orient" type="button" class="btn-action-secondary" style="margin-top: 6px; width: 100%; justify-content: center;">
+          ▲ Pointy Top
+        </button>
+        <div class="slider-row" style="margin-top: 8px;">
+          <div class="slider-header"><span class="slider-label">Base Shape Size</span><span id="val-cheto-base-size" class="slider-val">90%</span></div>
+          <input type="range" id="slider-cheto-base-size" min="0.30" max="1.30" step="0.01" value="0.90">
         </div>
 
-        <div style="font-size: 11px; font-weight: 700; color: #38bdf8; text-transform: uppercase; letter-spacing: 0.5px; margin: 14px 0 4px 0; border-bottom: 1px solid rgba(56, 189, 248, 0.2); padding-bottom: 3px;">
-          +Under-Layer Cyan Deltas
-        </div>
+        <div class="group-title" style="margin-top: 14px;">◎ Emblem &amp; Style</div>
         <div class="slider-row" style="margin-top: 6px;">
-          <div class="slider-label"><span>+Under Orb Size</span><span id="val-warp-under-r-delta" class="slider-val">+2.4 px</span></div>
-          <input type="range" id="slider-warp-under-r-delta" min="0.0" max="8.0" step="0.1" value="2.4">
-        </div>
-        <div class="slider-row" style="margin-top: 6px;">
-          <div class="slider-label"><span>+Under Tail Length</span><span id="val-warp-under-len-delta" class="slider-val">+2.5 px</span></div>
-          <input type="range" id="slider-warp-under-len-delta" min="0.0" max="20.0" step="0.5" value="2.5">
-        </div>
-        <div class="slider-row" style="margin-top: 6px;">
-          <div class="slider-label"><span>+Under Tail Width</span><span id="val-warp-under-wid-delta" class="slider-val">+2.4 px</span></div>
-          <input type="range" id="slider-warp-under-wid-delta" min="0.0" max="8.0" step="0.1" value="2.4">
+          <div class="slider-header"><span class="slider-label">Emblem Circle Size</span><span id="val-cheto-emblem-size" class="slider-val">54%</span></div>
+          <input type="range" id="slider-cheto-emblem-size" min="0.20" max="0.95" step="0.01" value="0.54">
         </div>
 
-        <div style="font-size: 11px; font-weight: 700; color: #38bdf8; text-transform: uppercase; letter-spacing: 0.5px; margin: 14px 0 4px 0; border-bottom: 1px solid rgba(56, 189, 248, 0.2); padding-bottom: 3px;">
-          Clockwise (CW) Concentric Bands
-        </div>
-        <div class="slider-row" style="margin-top: 6px;">
-          <div class="slider-label"><span>Number of CW Bands</span><span id="val-warp-bands-cw" class="slider-val">3</span></div>
-          <input type="range" id="slider-warp-bands-cw" min="1" max="6" step="1" value="3">
-        </div>
-        <div class="slider-row" style="margin-top: 6px;">
-          <div class="slider-label"><span>CW Inner Band Radius</span><span id="val-warp-rad-cw" class="slider-val">74.0 px</span></div>
-          <input type="range" id="slider-warp-rad-cw" min="24" max="100" step="0.5" value="74">
-        </div>
-        <div class="slider-row" style="margin-top: 6px;">
-          <div class="slider-label"><span>CW Band Spacing</span><span id="val-warp-sp-cw" class="slider-val">4.0 px</span></div>
-          <input type="range" id="slider-warp-sp-cw" min="2.0" max="15.0" step="0.5" value="4.0">
-        </div>
+        <div style="font-size: 11px; color: #94a3b8; margin: 10px 0 4px 0;">Cheto Color (Borders &amp; Symbol)</div>
+        <div id="cheto-color-grid" style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px;"></div>
 
-        <div style="font-size: 11px; font-weight: 700; color: #38bdf8; text-transform: uppercase; letter-spacing: 0.5px; margin: 14px 0 4px 0; border-bottom: 1px solid rgba(56, 189, 248, 0.2); padding-bottom: 3px;">
-          Counter-Clockwise (CCW) Bands
-        </div>
-        <div class="slider-row" style="margin-top: 6px;">
-          <div class="slider-label"><span>Number of CCW Bands</span><span id="val-warp-bands-ccw" class="slider-val">3</span></div>
-          <input type="range" id="slider-warp-bands-ccw" min="1" max="6" step="1" value="3">
-        </div>
-        <div class="slider-row" style="margin-top: 6px;">
-          <div class="slider-label"><span>CCW Inner Band Radius</span><span id="val-warp-rad-ccw" class="slider-val">74.0 px</span></div>
-          <input type="range" id="slider-warp-rad-ccw" min="24" max="100" step="0.5" value="74">
-        </div>
-        <div class="slider-row" style="margin-top: 6px;">
-          <div class="slider-label"><span>CCW Band Spacing</span><span id="val-warp-sp-ccw" class="slider-val">4.0 px</span></div>
-          <input type="range" id="slider-warp-sp-ccw" min="2.0" max="15.0" step="0.5" value="4.0">
-        </div>
+        <div class="group-title" style="margin-top: 14px;">♟️ Cheto Symbol Shapes</div>
+        <div id="cheto-piece-selector" style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; margin-top: 6px;"></div>
+        <div id="cheto-shapes-editor"></div>
 
-        <div style="font-size: 11px; font-weight: 700; color: #38bdf8; text-transform: uppercase; letter-spacing: 0.5px; margin: 14px 0 4px 0; border-bottom: 1px solid rgba(56, 189, 248, 0.2); padding-bottom: 3px;">
-          Global Velocity Multiplier
-        </div>
-        <div class="slider-row" style="margin-top: 6px;">
-          <div class="slider-label"><span>Base Orbital Speed</span><span id="val-warp-base-speed" class="slider-val">0.50x</span></div>
-          <input type="range" id="slider-warp-base-speed" min="0.10" max="3.00" step="0.05" value="0.50">
-        </div>
         <div style="margin-top: 14px;">
-          <button id="btn-copy-warp-halo-config" class="btn-action-primary" style="margin-top: 0; width: 100%; justify-content: center;">
-            📋 Copy Warp Halo Config (JSON)
+          <button id="btn-copy-cheto-config" class="btn-action-primary" style="margin-top: 0; width: 100%; justify-content: center;" title="Copy compact shorthand Cheto configuration JSON to clipboard">
+            📋 Copy Cheto Config (Shorthand)
           </button>
         </div>
       </div>
     </div>
 
-    <div id="tab-audio-mix" class="drawer-tab-pane">
+    <div id="tab-hub-tuning" class="drawer-tab-pane">
       <div class="control-group">
-        <div class="group-title">🔊 Sound Set Relative Mix</div>
-        <p style="font-size: 11px; color: #94a3b8; margin: 0 0 10px 0; line-height: 1.4;">
-          Relative gain multiplier (0.00x – 2.00x) per Studio 1.2 sound set, applied live without re-baking.
-        </p>
-        <div class="slider-row" style="margin-top: 6px;"><div class="slider-header"><span class="slider-label">[CFL] UI Confirm</span><span id="val-audio-vol-cfl" class="slider-val">1.00x (100%)</span></div><input type="range" id="slider-audio-vol-cfl" min="0.00" max="2.00" step="0.05" value="1.00"></div>
-        <div class="slider-row" style="margin-top: 6px;"><div class="slider-header"><span class="slider-label">[XDM] UI Cancel</span><span id="val-audio-vol-xdm" class="slider-val">1.00x (100%)</span></div><input type="range" id="slider-audio-vol-xdm" min="0.00" max="2.00" step="0.05" value="1.00"></div>
-        <div class="slider-row" style="margin-top: 6px;"><div class="slider-header"><span class="slider-label">[MVB] UI Move / Score</span><span id="val-audio-vol-mvb" class="slider-val">1.00x (100%)</span></div><input type="range" id="slider-audio-vol-mvb" min="0.00" max="2.00" step="0.05" value="1.00"></div>
-        <div class="slider-row" style="margin-top: 6px;"><div class="slider-header"><span class="slider-label">[SPK] Spell Voice</span><span id="val-audio-vol-spk" class="slider-val">1.00x (100%)</span></div><input type="range" id="slider-audio-vol-spk" min="0.00" max="2.00" step="0.05" value="1.00"></div>
-        <div class="slider-row" style="margin-top: 6px;"><div class="slider-header"><span class="slider-label">[PWM] Positive Reward</span><span id="val-audio-vol-pwm" class="slider-val">1.00x (100%)</span></div><input type="range" id="slider-audio-vol-pwm" min="0.00" max="2.00" step="0.05" value="1.00"></div>
-        <div class="slider-row" style="margin-top: 6px;"><div class="slider-header"><span class="slider-label">[DGS] Damage Impact</span><span id="val-audio-vol-dgs" class="slider-val">1.00x (100%)</span></div><input type="range" id="slider-audio-vol-dgs" min="0.00" max="2.00" step="0.05" value="1.00"></div>
-        <div class="slider-row" style="margin-top: 6px;"><div class="slider-header"><span class="slider-label">[DGD] Disease / Damage Spawn</span><span id="val-audio-vol-dgd" class="slider-val">1.00x (100%)</span></div><input type="range" id="slider-audio-vol-dgd" min="0.00" max="2.00" step="0.05" value="1.00"></div>
-        <div class="slider-row" style="margin-top: 6px;"><div class="slider-header"><span class="slider-label">[GSF] Start / Finish</span><span id="val-audio-vol-gsf" class="slider-val">1.00x (100%)</span></div><input type="range" id="slider-audio-vol-gsf" min="0.00" max="2.00" step="0.05" value="1.00"></div>
-        <div class="slider-row" style="margin-top: 6px;"><div class="slider-header"><span class="slider-label">[GDA] Game Over</span><span id="val-audio-vol-gda" class="slider-val">1.00x (100%)</span></div><input type="range" id="slider-audio-vol-gda" min="0.00" max="2.00" step="0.05" value="1.00"></div>
-        <div class="slider-row" style="margin-top: 6px;"><div class="slider-header"><span class="slider-label">[BGM] Background</span><span id="val-audio-vol-bgm" class="slider-val">0.30x (30%)</span></div><input type="range" id="slider-audio-vol-bgm" min="0.00" max="2.00" step="0.05" value="0.30"></div>
+        <div id="hub-tuning-controls-container"></div>
         <div style="margin-top: 14px;">
-          <button id="btn-copy-audio-mix-config" class="btn-action-primary" style="margin-top: 0; width: 100%; justify-content: center;">
-            📋 Copy Audio Mix Config (JSON)
+          <button id="btn-copy-hub-tuning-config" class="btn-action-primary" style="margin-top: 0; width: 100%; justify-content: center;" title="Copy Hub Titles, Descriptions & Pod Layout as JSON to Clipboard">
+            📋 Copy Hub Config (JSON)
           </button>
         </div>
       </div>
@@ -391,27 +307,34 @@
   <!-- ====================================================================== -->
   <!-- SHARED CORE CELLS & HUB LOADER (GAME CELLS LOAD ON DEMAND)             -->
   <!-- ====================================================================== -->
-  <script src="Puzzle_Test_2.4/cells/Audio_Synth_1.0.js"></script>
-  <script src="Puzzle_Test_2.4/cells/Audio_Synth_1.1.js"></script>
-  <script src="Puzzle_Test_2.4/cells/Audio_Synth.js"></script>
-  <script src="Puzzle_Test_2.4/cells/cosmos/Cosmic_Domain_Warp.js"></script>
-  <script src="Puzzle_Test_2.4/cells/hex_ui/Hex_Frame_Geometry.js"></script>
-  <script src="Puzzle_Test_2.4/cells/hex_ui/Hex_Bezel_Renderer.js"></script>
-  <script src="Puzzle_Test_2.4/cells/hex_ui/Hex_Frame_Atlas.js"></script>
-  <script src="Puzzle_Test_2.4/cells/hex_ui/Hex_Node_1.0.js"></script>
-  <script src="Puzzle_Test_2.4/cells/hex_ui/Hex_Node_1.1.js"></script>
-  <script src="Puzzle_Test_2.4/cells/hex_ui/Hex_Traits.js"></script>
-  <script src="Puzzle_Test_2.4/cells/hex_ui/Hex_UI_Engine_1.0.js"></script>
-  <script src="Puzzle_Test_2.4/cells/hex_ui/Hex_UI_Engine_1.1.js"></script>
-  <script src="Puzzle_Test_2.4/cells/hex_ui/Alignment_Motion_FX_1.0.js"></script>
-  <script src="Puzzle_Test_2.4/cells/hex_ui/Alignment_Motion_FX_1.1.js"></script>
-  <script src="Puzzle_Test_2.4/cells/hex_ui/Alignment_Motion_FX.js"></script>
-  <script src="Puzzle_Test_2.4/cells/Tween_Orchestrator_1.0.js"></script>
-  <script src="Puzzle_Test_2.4/cells/Tween_Orchestrator_1.1.js"></script>
-  <script src="Puzzle_Test_2.4/cells/Tween_Orchestrator.js"></script>
-  <script src="Puzzle_Test_2.4/cells/hex_ui/Tuning_Drawer_Lab.js"></script>
-  <script src="Puzzle_Test_2.4/cells/Board_Camera_Controller.js"></script>
-  <script src="Puzzle_Test_2.4/cells/Engine_Ticker.js"></script>
+  <script src="Puzzle_Test_2.5/cells/Audio_Synth_1.0.js"></script>
+  <script src="Puzzle_Test_2.5/cells/Audio_Synth_1.1.js"></script>
+  <script src="Puzzle_Test_2.5/cells/Audio_Synth.js"></script>
+  <script src="Puzzle_Test_2.5/cells/cosmos/Cosmic_Domain_Warp.js"></script>
+  <script src="Puzzle_Test_2.5/cells/hex_ui/Hex_Frame_Geometry.js"></script>
+  <script src="Puzzle_Test_2.5/cells/hex_ui/Hex_Bezel_Renderer.js"></script>
+  <script src="Puzzle_Test_2.5/cells/hex_ui/Hex_Frame_Atlas.js"></script>
+  <script src="Puzzle_Test_2.5/cells/hex_ui/Hex_Node_1.0.js"></script>
+  <script src="Puzzle_Test_2.5/cells/hex_ui/Hex_Node_1.1.js"></script>
+  <script src="Puzzle_Test_2.5/cells/hex_ui/Hex_Traits.js"></script>
+  <script src="Puzzle_Test_2.5/cells/hex_ui/UI_Button_Sprites.js"></script>
+  <script src="Puzzle_Test_2.5/cells/hex_ui/Hex_UI_Engine_1.0.js"></script>
+  <script src="Puzzle_Test_2.5/cells/hex_ui/Hex_UI_Engine_1.1.js"></script>
+  <script src="Puzzle_Test_2.5/cells/hex_ui/Alignment_Motion_FX_1.0.js"></script>
+  <script src="Puzzle_Test_2.5/cells/hex_ui/Alignment_Motion_FX_1.1.js"></script>
+  <script src="Puzzle_Test_2.5/cells/hex_ui/Alignment_Motion_FX.js"></script>
+  <script src="Puzzle_Test_2.5/cells/Tween_Orchestrator_1.0.js"></script>
+  <script src="Puzzle_Test_2.5/cells/Tween_Orchestrator_1.1.js"></script>
+  <script src="Puzzle_Test_2.5/cells/Tween_Orchestrator.js"></script>
+  <script src="cells/cheto/Cheto_Data.js"></script>
+  <script src="cells/cheto/Cheto_Geometry_Union.js"></script>
+  <script src="cells/cheto/Cheto_Renderer.js"></script>
+  <script src="cells/cheto/Cheto_Studio_Canvas.js"></script>
+  <script src="cells/cheto/Cheto_Tuning_Lab.js"></script>
+  <script src="cells/Hub_Tuning_Lab.js"></script>
+  <script src="Puzzle_Test_2.5/cells/hex_ui/Tuning_Drawer_Lab.js"></script>
+  <script src="Puzzle_Test_2.5/cells/Board_Camera_Controller.js"></script>
+  <script src="Puzzle_Test_2.5/cells/Engine_Ticker.js"></script>
   <script src="cells/Hub_Game_Loader.js"></script>
   <script src="cells/Hub_Launch_Staging.js"></script>
   <script src="cells/Hub_Core.js"></script>
@@ -426,6 +349,11 @@
   <script src="cells/Network_P2P_Manager_1.2.js"></script>
   <script src="cells/Network_P2P_Manager_1.3.js"></script>
   <script src="cells/Network_P2P_Manager_1.4.js"></script>
+  <script src="cells/Network_P2P_Room_Seats.js"></script>
+  <script src="cells/Net_Turn_Log.js"></script>
+  <script src="Puzzle_Test_2.5/cells/hex_ui/Room_Stat_Canvas_1.0.js"></script>
+  <script src="Puzzle_Test_2.5/cells/hex_ui/Room_Stat_Canvas_1.1.js"></script>
+  <script src="Puzzle_Test_2.5/cells/hex_ui/Room_Stat_Canvas_1.2.js"></script>
 
   <!-- ====================================================================== -->
   <!-- NAMMU GAMES HUB BOOTLOADER                                             -->
@@ -511,6 +439,7 @@
       if (window.ResponsiveViewportAdapter) window.ResponsiveViewportAdapter.init({ state, dom, engine });
       if (window.MemoryCardManager) window.MemoryCardManager.init(dom);
       if (window.NetworkP2PManager) window.NetworkP2PManager.init(dom);
+      if (window.ChetoStudioCanvas) window.ChetoStudioCanvas.init(engine);
       if (window.TuningDrawerLab) window.TuningDrawerLab.init(state, dom, window.AudioSynth);
       if (ticker) {
         ticker.init(state, dom, warp, engine, null, cameraCtrl, null, null);

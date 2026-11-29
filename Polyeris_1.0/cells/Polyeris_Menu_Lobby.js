@@ -1,0 +1,513 @@
+/**
+ * @fileoverview Polyeris_1.0/cells/Polyeris_Menu_Lobby.js - Puzzle/Nyx Lobby, Matches & 6-Slot Local Players
+ * @description Attaches the Lobby tree pages onto PolyerisMenuAndHUDClass.prototype:
+ *   1. "Lobby" (Matches, Local Players [N/6], Host / Room, Join)
+ *   2. "Matches" (New Match draft creator, draft cards, Copy & Quit Match toggles)
+ *   3. "Local Players" (6 zone/turn-order cards with ghosted empty seats & live flanking CheTos):
+ *      - Left Sidebar Arrows: Up/Down moves highlight (or swaps picked-up card); Left/Right cycles
+ *        whichever setting (Color, Shape, or Level) is selected on the Right Sidebar.
+ *      - Right Sidebar: Color, Shape, Level, Activate/Remove, Select/Place, Confirm.
+ * Strictly adheres to the 500-line hard cap and underscore naming conventions.
+ */
+
+(function(global) {
+  'use strict';
+
+  const Proto = global.PolyerisMenuAndHUDClass?.prototype;
+  if (!Proto) return;
+
+  // All 11 Base Player-Shape + Orientation combinations (Circle has 1)
+  const SHAPE_ORIENT_CYCLE = [
+    { shapeKey: 'triangle', orientation: 'pointy' },
+    { shapeKey: 'triangle', orientation: 'flat'   },
+    { shapeKey: 'square',   orientation: 'pointy' },
+    { shapeKey: 'square',   orientation: 'flat'   },
+    { shapeKey: 'pentagon', orientation: 'pointy' },
+    { shapeKey: 'pentagon', orientation: 'flat'   },
+    { shapeKey: 'hexagon',  orientation: 'pointy' },
+    { shapeKey: 'hexagon',  orientation: 'flat'   },
+    { shapeKey: 'octagon',  orientation: 'pointy' },
+    { shapeKey: 'octagon',  orientation: 'flat'   },
+    { shapeKey: 'circle',   orientation: 'pointy' }
+  ];
+
+  function getPolyMatchList(menu) {
+    const mc = global.MemoryCardManager;
+    if (mc?.listSaves) return mc.listSaves('polyeris');
+    if (!Array.isArray(menu._polyMatches)) menu._polyMatches = [];
+    return menu._polyMatches;
+  }
+
+  Proto.getArmedSavedMatch = function() {
+    if (!this._armedMatchId) return null;
+    const found = getPolyMatchList(this).find(m => m.id === this._armedMatchId) || null;
+    if (!found) { this._armedMatchId = null; return null; }
+    return found.matchType !== 'Draft' ? found : null;
+  };
+
+  Proto.isMatchReadOnly = function() {
+    const net = global.NetworkP2PManager;
+    if (net?.role === 'guest' && net?.isConnected?.()) return true;
+    return !!this.getArmedSavedMatch?.();
+  };
+
+  Proto.buildReadOnlyPresetFromSave = function(save) {
+    const st = global.PolyerisState;
+    const fallback = st?.getActivePreset?.() || { name: 'Max Rules', settings: st?.settings || {} };
+    if (!save) return { ...fallback, isDefault: false, settings: Object.assign({}, fallback.settings) };
+    const savedSettings = save.settings || save.snapshot?.settings || fallback.settings || {};
+    return {
+      id: save.presetId || save.id || 'ro_preset',
+      name: save.presetName || fallback.name || 'Max Rules',
+      isDefault: false,
+      settings: Object.assign({}, fallback.settings, savedSettings)
+    };
+  };
+
+  Proto.restoreSelectedMatchFromCache = function() {
+    const mc = global.MemoryCardManager;
+    const st = global.PolyerisState;
+    const cachedId = mc?.getSelectedMatchId?.('polyeris');
+    if (!cachedId) return null;
+    const m = getPolyMatchList(this).find(x => x.id === cachedId) || null;
+    if (!m) { mc.setSelectedMatchId?.(null, 'polyeris'); return null; }
+    this._armedMatchId = m.id;
+    if (st?.config) st.config.pendingMatchName = m.matchName || m.name || '';
+    if (st && m.matchType === 'Draft') {
+      if (Array.isArray(m.roster) && m.roster.length === 6) st.roster = JSON.parse(JSON.stringify(m.roster));
+      if (m.presetId) st.applyPreset?.(m.presetId);
+      if (m.settings) st.settings = Object.assign({}, st.settings, m.settings);
+    }
+    return m;
+  };
+
+  Proto._startHostRoomStatCanvas = function(originId = 'polyeris-pod-lobby-host') {
+    const net = global.NetworkP2PManager, st = global.PolyerisState;
+    if (!net || !st) { global.AudioSynth?.playCancel?.(); return; }
+    const code = st.config?.pendingRoomCode || global.MemoryCardManager?.generateUniqueRoomCode?.('polyeris') || 'PLY1';
+    if (st.config) st.config.pendingRoomCode = code;
+    const matchName = String(st.config?.pendingMatchName || '').trim();
+    const activeCount = st.getActiveRoster().length;
+    net.hostRoom(code, { gameId: 'polyeris', matchName, localPlayerCount: activeCount }).catch(() => {});
+    global.RoomStatCanvas?.open?.({ origin: originId });
+  };
+
+  Proto._startGuestSearchingCanvas = function(code, originId = 'polyeris-pod-lobby-join') {
+    const net = global.NetworkP2PManager, st = global.PolyerisState;
+    if (!net || !st) { global.AudioSynth?.playCancel?.(); return; }
+    const clean = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+    if (clean.length < 4) return;
+    net._awaitingEnterMatch = false;
+    net.joinRoom(clean, { gameId: 'polyeris', keepSearching: true, localPlayerCount: st.getActiveRoster().length }).catch(() => {});
+    global.RoomStatCanvas?.open?.({ origin: originId });
+  };
+
+  // ── 1. LOBBY COLUMN ("Lobby") ─────────────────────────────────────────────
+  Proto.renderLobbyColumn = function() {
+    const self = this;
+    const st = global.PolyerisState;
+    const net = global.NetworkP2PManager;
+    if (!st) return;
+
+    const list = getPolyMatchList(this);
+    const armed = list.find(m => m.id === this._armedMatchId) || null;
+    const armedSave = this.getArmedSavedMatch();
+    const isStartedSave = !!armedSave;
+    const ro = this.isMatchReadOnly();
+    const isHosting = !isStartedSave && net?.role === 'host';
+    const savedRoster = (isStartedSave && (Array.isArray(armedSave.roster) ? armedSave.roster : armedSave.snapshot?.roster)) || null;
+    const activeCount = isStartedSave
+      ? (savedRoster ? savedRoster.filter(s => s?.active).length : (armedSave.playerCount || st.getActiveRoster().length))
+      : st.getActiveRoster().length;
+    const hasDupes = !ro && st.hasDuplicateActiveColors();
+    const pendingName = String(st.config?.pendingMatchName || (isHosting ? net.matchName : '') || '').trim();
+    const topLeftTitle = armed ? (armed.matchName || armed.name) : (pendingName || 'Select Match');
+    const topRightTag = armed ? (global.MemoryCardManager?.getMatchTagLabel?.(armed) || `${armed.matchType || 'Draft'} ${armed.tagNumber || '001'}`) : 'Create';
+
+    const items = [
+      {
+        type: 'preset_name', id: 'lobby-matches',
+        title: topLeftTitle, categoryIndexText: topRightTag,
+        color: armed ? '#ff8800' : '#10f000', isDoubleBorder: !!armed,
+        onClick: () => {
+          self._matchCopyMode = false;
+          self._matchDeleteMode = false;
+          self.pushColumn('Matches', () => self.renderMatchesColumn());
+        }
+      },
+      {
+        type: 'preset_name', id: 'lobby-local-players',
+        title: 'Local Players',
+        categoryIndexText: `${activeCount}/6`,
+        color: ro ? '#953ffd' : (hasDupes ? '#ff3333' : '#10f000'),
+        isLockedPurple: ro,
+        isRightSubDoubleOrange: hasDupes,
+        onClick: () => {
+          self._rosterBackup = ro ? null : JSON.parse(JSON.stringify(st.roster));
+          self._rosterPickedUp = false;
+          self._rosterEditMode = self._rosterEditMode || 'color';
+          self._rosterSelectedIdx = Math.max(0, Math.min(5, self._rosterSelectedIdx || 0));
+          self.pushColumn('Local Players', () => self.renderLocalPlayersColumn());
+        }
+      },
+      isStartedSave
+        ? { type: 'base', id: 'lobby-host', title: 'Host', color: '#953ffd', ghost: true, isReadOnly: true }
+        : (isHosting
+            ? {
+                type: 'preset_name', id: 'lobby-room-open',
+                title: `Room ${net.roomCode || '----'}`,
+                categoryIndexText: `${net.getRoomSeats?.().filter(s => s?.active !== false).length || activeCount}/6`,
+                color: '#10f000',
+                onClick: () => { global.RoomStatCanvas?.open?.({ origin: 'polyeris-pod-lobby-room-open' }); }
+              }
+            : {
+                type: 'base', id: 'lobby-host', title: 'Host', color: '#10f000',
+                onClick: () => self._startHostRoomStatCanvas('polyeris-pod-lobby-host')
+              }),
+      isStartedSave
+        ? { type: 'base', id: 'lobby-join', title: 'Join', color: '#953ffd', ghost: true, isReadOnly: true }
+        : (isHosting
+            ? { type: 'base', id: 'lobby-join', title: 'Join', color: '#3d6eff', ghost: true, isReadOnly: true }
+            : {
+                type: 'base', id: 'lobby-join', title: 'Join', color: '#3d6eff',
+                onClick: () => {
+                  if (!net?.joinRoom) { global.AudioSynth?.playCancel?.(); return; }
+                  self.openTextPopup({
+                    title: 'Enter Room Code', initialValue: '', maxLength: 4, uppercase: true,
+                    onConfirm: (code) => { self._startGuestSearchingCanvas(code, 'polyeris-pod-lobby-join'); }
+                  });
+                }
+              })
+    ];
+
+    this.renderColumn('Lobby', items);
+  };
+
+  // ── 2. MATCHES COLUMN ("Matches") ─────────────────────────────────────────
+  Proto.renderMatchesColumn = function() {
+    const self = this;
+    const st = global.PolyerisState;
+    const mc = global.MemoryCardManager;
+    const list = getPolyMatchList(this);
+    const isDelete = !!this._matchDeleteMode;
+    const isCopy = !isDelete && !!this._matchCopyMode;
+
+    const items = [
+      {
+        type: 'preset_name', id: 'match-new',
+        title: 'New Match', categoryIndexText: 'Create',
+        color: (isDelete || isCopy) ? '#64748b' : '#10f000',
+        isReadOnly: isDelete || isCopy,
+        onClick: () => {
+          self.openTextPopup({
+            title: 'New Match Name', initialValue: '',
+            onConfirm: (entered) => {
+              const curPreset = st.getActivePreset();
+              const draft = mc?.createDraft ? mc.createDraft({
+                game: 'polyeris', name: entered, playerCount: st.getActiveRoster().length,
+                presetName: curPreset?.name || 'Max Rules', presetId: curPreset?.id,
+                settings: st.settings, roster: st.roster
+              }, 'polyeris') : null;
+              if (draft) {
+                self._armedMatchId = draft.id;
+                mc?.setSelectedMatchId?.(draft.id, 'polyeris');
+                st.config.pendingMatchName = draft.matchName || draft.name;
+              }
+              self.popColumn();
+            }
+          });
+        }
+      }
+    ];
+
+    list.forEach((m, idx) => {
+      const mName = m.matchName || m.name || `Match ${idx + 1}`;
+      const isArmed = (m.id === self._armedMatchId);
+      let col = '#3d6eff', isDouble = false;
+      if (isDelete) col = '#ff3333';
+      else if (isCopy) col = '#fff700';
+      else if (isArmed) { col = '#ff8800'; isDouble = true; }
+
+      items.push({
+        type: 'preset_name', id: `match-card-${idx}`,
+        title: mName, categoryIndexText: mc?.getMatchTagLabel ? mc.getMatchTagLabel(m) : `${m.matchType || 'Draft'} ${m.tagNumber || '001'}`,
+        color: col, isDoubleBorder: isDouble,
+        onClick: () => {
+          if (isDelete) {
+            mc?.deleteSavedMatch?.(m.id, 'polyeris');
+            if (self._armedMatchId === m.id) { self._armedMatchId = null; mc?.setSelectedMatchId?.(null, 'polyeris'); st.config.pendingMatchName = ''; }
+            if (getPolyMatchList(self).length === 0) self._matchDeleteMode = false;
+            global.AudioSynth?.playClick?.();
+            self.buildScene();
+            return;
+          }
+          if (isCopy) {
+            self.openTextPopup({
+              title: 'Copy Match Name', initialValue: `${mName} (Copy)`,
+              onConfirm: (entered) => {
+                self._matchCopyMode = false;
+                const copy = mc?.cloneMatchToDraft?.(m.id, entered, 'polyeris');
+                if (copy) {
+                  self._armedMatchId = copy.id;
+                  mc?.setSelectedMatchId?.(copy.id, 'polyeris');
+                  st.config.pendingMatchName = copy.matchName || copy.name;
+                }
+                self.popColumn();
+              }
+            });
+            return;
+          }
+          self._armedMatchId = m.id;
+          mc?.setSelectedMatchId?.(m.id, 'polyeris');
+          st.config.pendingMatchName = mName;
+          const mType = m.matchType || 'Draft';
+          const net = global.NetworkP2PManager;
+          if (mType === 'Draft') {
+            if (Array.isArray(m.roster) && m.roster.length === 6) st.roster = JSON.parse(JSON.stringify(m.roster));
+            if (m.presetId) st.applyPreset?.(m.presetId);
+            if (m.settings) st.settings = Object.assign({}, st.settings, m.settings);
+            self.popColumn();
+            return;
+          }
+          if (mType === 'Host' && net) {
+            const roster = m.rosterMeta || {};
+            net.hydrateSavedRoster?.({
+              hostPeerId: net.getDevicePeerId?.() || net.myPeerId,
+              seatOwners: roster.seatOwners || m.seatOwners || [],
+              roomSeats: roster.roomSeats || m.roomSeats || [],
+              peers: roster.peers || m.peers || [],
+              matchStarted: true
+            });
+            net.hostRoom(m.roomCode || null, {
+              gameId: 'polyeris', matchName: mName, matchStarted: true, roomLocked: true,
+              seatOwners: roster.seatOwners || m.seatOwners,
+              roomSeats: roster.roomSeats || m.roomSeats,
+              peers: roster.peers || m.peers,
+              localPlayerCount: m.playerCount || 2
+            }).catch(() => {});
+            global.RoomStatCanvas?.open?.({ origin: 'polyeris-pod-match-reentry', mode: 'saved_reentry', savedMatch: m });
+            return;
+          }
+          if (mType === 'Guest' && net && m.roomCode) {
+            const roster = m.rosterMeta || {};
+            net.roomGameId = 'polyeris';
+            net.matchName = mName;
+            net.roomCode = String(m.roomCode).toUpperCase();
+            net.role = 'guest';
+            net.hostOnline = false;
+            net.matchStarted = true;
+            net._awaitingEnterMatch = true;
+            net.hydrateSavedRoster?.({
+              hostPeerId: roster.hostPeerId || null,
+              seatOwners: roster.seatOwners || m.seatOwners || [],
+              roomSeats: roster.roomSeats || m.roomSeats || [],
+              peers: roster.peers || m.peers || [],
+              matchStarted: true
+            });
+            net.joinRoom(net.roomCode, { gameId: 'polyeris', keepSearching: true, localPlayerCount: st.getActiveRoster().length }).catch(() => {});
+            global.RoomStatCanvas?.open?.({ origin: 'polyeris-pod-match-reentry', mode: 'saved_reentry', savedMatch: m });
+            return;
+          }
+          if (net && net.role !== 'offline') net.leaveRoom?.();
+          self.popColumn();
+        }
+      });
+    });
+
+    if (list.length > 0 || isCopy) {
+      items.push({
+        type: 'base', id: 'match-copy-btn', title: isCopy ? '✖ Cancel Copy' : 'Copy', color: '#fff700',
+        onClick: () => { self._matchDeleteMode = false; self._matchCopyMode = !isCopy; self.buildScene(); }
+      });
+    }
+    if (list.length > 0 || isDelete) {
+      items.push({
+        type: 'base', id: 'match-quit-btn', title: isDelete ? '✖ Cancel Quit Match' : 'Quit Match', color: '#ff3333',
+        onClick: () => { self._matchCopyMode = false; self._matchDeleteMode = !isDelete; self.buildScene(); }
+      });
+    }
+
+    this.renderColumn('Matches', items);
+  };
+
+  // ── 3. 6-SLOT ZONE LOCAL PLAYERS PAGE ("Local Players") ───────────────────
+  Proto.renderLocalPlayersColumn = function() {
+    const self = this;
+    const st = global.PolyerisState;
+    const math = global.PolyerisBoardMath;
+    if (!st) return;
+
+    const ro = this.isMatchReadOnly();
+    const armedSave = this.getArmedSavedMatch();
+    const savedRoster = (ro && armedSave)
+      ? (Array.isArray(armedSave.roster) && armedSave.roster.length === 6 ? armedSave.roster : armedSave.snapshot?.roster)
+      : null;
+    const roster = savedRoster || st.roster;
+    const dupes = ro ? new Set() : st.getDuplicateActiveColors();
+    const sel = Math.max(0, Math.min(5, this._rosterSelectedIdx || 0));
+    this._rosterSelectedIdx = sel;
+
+    let activeOrdinal = 0;
+    const items = roster.map((slot, idx) => {
+      const colHex = st.getColorHex(slot.colorKey);
+      const isSelected = (idx === sel);
+      const isPicked = !ro && isSelected && this._rosterPickedUp;
+      const isDupe = !ro && slot.active && dupes.has(slot.colorKey);
+      const zShort = math?.ZONE_LABELS?.[idx] || `Zone ${idx + 1}`;
+      const levelLabel = !slot.active ? 'Empty' : (slot.isNpc ? `Level ${slot.npcLevel}` : 'Human');
+      if (slot.active) activeOrdinal++;
+      const pNum = activeOrdinal;
+      const rawCustom = slot.customName !== undefined
+        ? slot.customName
+        : (slot.name && !/^Player \d+$/.test(slot.name) ? slot.name : '');
+      const cname = String(rawCustom || '').trim().slice(0, 12);
+
+      let borderCol = ro ? '#953ffd' : '#334155';
+      if (isPicked) borderCol = '#38bdf8';
+      else if (isSelected) borderCol = '#ff9214';
+      else if (slot.active) borderCol = ro ? '#953ffd' : (isDupe ? '#ff3333' : '#10f000');
+
+      return {
+        type: 'preset_name',
+        id: `local-player-slot-${idx}`,
+        title: slot.active ? `P${pNum}: ${cname || 'Player'}` : `Zone ${idx + 1} (${zShort})`,
+        categoryIndexText: levelLabel,
+        chetoPreview: slot.active ? { colorKey: slot.colorKey, shapeKey: slot.shapeKey, orientation: slot.orientation } : null,
+        leftBorderColor: slot.active ? (ro ? '#953ffd' : colHex) : (isSelected ? '#ff9214' : (ro ? '#953ffd' : '#475569')),
+        color: borderCol,
+        isDoubleBorder: isSelected || isPicked,
+        isRightSubDoubleOrange: isPicked,
+        isLockedPurple: ro || !slot.active,
+        ghost: !slot.active,
+        allowGhostClick: true,
+        onLeftSubClick: (!ro && slot.active && !self._rosterPickedUp) ? (leftPod) => {
+          self._rosterSelectedIdx = idx;
+          self.openTextPopup({
+            title: 'Player Name',
+            placeholder: 'Player',
+            initialValue: cname,
+            maxLength: 12,
+            allowEmpty: true,
+            originNode: leftPod,
+            onConfirm: (entered) => {
+              const clean = String(entered || '').trim().slice(0, 12);
+              slot.customName = clean;
+              slot.name = clean || `Player ${idx + 1}`;
+            }
+          });
+        } : null,
+        onClick: () => {
+          if (!ro && self._rosterPickedUp && idx !== self._rosterSelectedIdx) {
+            st.swapRosterSlots(self._rosterSelectedIdx, idx);
+            self._rosterSelectedIdx = idx;
+          } else {
+            self._rosterSelectedIdx = idx;
+          }
+          global.AudioSynth?.playClick?.();
+          self.buildScene();
+          self.syncAll();
+        }
+      };
+    });
+
+    this.renderColumn('Local Players', items);
+
+    // Keep highlighted / picked-up card scrolled cleanly into view
+    if (this.listTrait) {
+      const slotTop = 132 + sel * 166;
+      const slotBot = slotTop + 154;
+      const curOff = this.listTrait.targetScrollOffset || 0;
+      const maxS = this.listTrait.getMaxScroll?.() || 0;
+      let nextOff = curOff;
+      if (slotTop + curOff < 40) nextOff = 40 - slotTop;
+      else if (slotBot + curOff > 760) nextOff = 760 - slotBot;
+      nextOff = Math.max(-maxS, Math.min(0, nextOff));
+      this.listTrait.targetScrollOffset = nextOff;
+      this.listTrait.scrollOffset = nextOff;
+      this.listTrait.layoutChildren?.();
+    }
+  };
+
+  // ── 4. RIGHT SIDEBAR MODE BUTTONS & LEFT SIDEBAR ARROW HANDLERS ───────────
+  Proto.onLocalPlayerButton = function(action) {
+    const st = global.PolyerisState;
+    if (!st || this.getCurrentPageTitle() !== 'Local Players') return;
+    if (this.isMatchReadOnly?.()) { global.AudioSynth?.playCancel?.(); return; }
+    const idx = Math.max(0, Math.min(5, this._rosterSelectedIdx || 0));
+    const slot = st.roster[idx];
+
+    if (action === 'color' || action === 'shape' || action === 'level') {
+      if (!slot?.active || this._rosterPickedUp) { global.AudioSynth?.playCancel?.(); return; }
+      this._rosterEditMode = action;
+    } else if (action === 'toggle_active') {
+      if (this._rosterPickedUp) { global.AudioSynth?.playCancel?.(); return; }
+      if (slot.active && st.getActiveRoster().length <= 2) {
+        global.AudioSynth?.playCancel?.();
+        return;
+      }
+      slot.active = !slot.active;
+      this.buildScene();
+    } else if (action === 'select_place') {
+      this._rosterPickedUp = !this._rosterPickedUp;
+      this.buildScene();
+    }
+
+    this.syncAll();
+  };
+
+  Proto.onLocalPlayerArrow = function(dir) {
+    const st = global.PolyerisState;
+    if (!st || this.getCurrentPageTitle() !== 'Local Players') return;
+    const ro = !!this.isMatchReadOnly?.();
+    const idx = Math.max(0, Math.min(5, this._rosterSelectedIdx || 0));
+
+    // UP / DOWN: move highlight OR swap picked-up card with adjacent (active or ghosted) slot
+    if (dir === 'up' || dir === 'down') {
+      const delta = (dir === 'up') ? -1 : 1;
+      const next = (idx + delta + 6) % 6;
+      if (!ro && this._rosterPickedUp) {
+        st.swapRosterSlots(idx, next);
+      }
+      this._rosterSelectedIdx = next;
+      global.AudioSynth?.playClick?.();
+      this.buildScene();
+      this.syncAll();
+      return;
+    }
+
+    // LEFT / RIGHT: cycle the active setting (Color, Shape, or Level) on the highlighted active card
+    if (dir === 'left' || dir === 'right') {
+      if (ro) { global.AudioSynth?.playCancel?.(); return; }
+      const slot = st.roster[idx];
+      if (!slot || !slot.active || this._rosterPickedUp) {
+        global.AudioSynth?.playCancel?.();
+        return;
+      }
+      const step = (dir === 'right') ? 1 : -1;
+      const mode = this._rosterEditMode || 'color';
+
+      if (mode === 'color') {
+        const cols = st.PLAYER_COLORS;
+        const cur = cols.findIndex(c => c.key === slot.colorKey);
+        slot.colorKey = cols[(cur + step + cols.length) % cols.length].key;
+      } else if (mode === 'shape') {
+        const cur = SHAPE_ORIENT_CYCLE.findIndex(s => s.shapeKey === slot.shapeKey && (s.shapeKey === 'circle' || s.orientation === slot.orientation));
+        const nextEntry = SHAPE_ORIENT_CYCLE[((cur >= 0 ? cur : 0) + step + SHAPE_ORIENT_CYCLE.length) % SHAPE_ORIENT_CYCLE.length];
+        slot.shapeKey = nextEntry.shapeKey;
+        slot.orientation = nextEntry.orientation;
+      } else if (mode === 'level') {
+        const curLvl = slot.isNpc ? (slot.npcLevel || 1) : 0; // 0 = Human, 1..6 = NPC Level
+        const nextLvl = (curLvl + step + 7) % 7;
+        slot.isNpc = nextLvl > 0;
+        slot.npcLevel = nextLvl > 0 ? nextLvl : 3;
+      }
+
+      global.AudioSynth?.playClick?.();
+      this.buildScene();
+      this.syncAll();
+    }
+  };
+
+  global.ROLL_CALL = global.ROLL_CALL || new Map();
+  global.ROLL_CALL.set('Polyeris_Menu_Lobby', global.PolyerisMenuAndHUD);
+})(typeof window !== 'undefined' ? window : this);

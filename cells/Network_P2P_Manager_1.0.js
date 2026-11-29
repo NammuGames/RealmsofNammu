@@ -51,6 +51,7 @@
       this.myPeerId = loadOrCreatePeerId();
       this.role = 'offline'; // 'offline' | 'host' | 'guest'
       this.roomCode = '';
+      this.roomGameId = null; // 'puzzle' | 'nyx_nox_nott' | 'polyeris'
       this.hostPeerId = null;
       this.connections = new Map(); // peerId -> { peer, open: true, lastSeen }
       this.onlinePeerIds = new Set(); // live peerIds currently online in room
@@ -98,8 +99,70 @@
       return saveDevicePeerId(peerId);
     }
 
+    getActiveGameId() {
+      const loaderId = global.HubGameLoader?.activeGameId;
+      if (loaderId) return loaderId;
+      if (this.roomGameId) return this.roomGameId;
+      if (global.PolyerisState?.gameStarted || global.PolyerisMenuAndHUD?.active) return 'polyeris';
+      if (global.NyxState?.matchStarted || global.NyxMenuAndHUD?.active) return 'nyx_nox_nott';
+      return 'puzzle';
+    }
+
+    getActiveGameAdapter(forceId = null) {
+      const id = forceId || this.getActiveGameId();
+      if (id === 'nyx_nox_nott') {
+        return {
+          id,
+          menu: () => global.NyxMenuAndHUD,
+          stateObj: () => global.NyxState,
+          isMatchStarted: () => !!global.NyxState?.matchStarted,
+          getActivePlayerIndex: () => global.NyxState?.activePlayerIndex || 0,
+          getPlayerCount: () => global.NyxState?.players?.length || 2,
+          getLocalPlayerCount: () => global.NyxState?.getActiveRoster?.().length || 2,
+          saveMatch: () => global.NyxMenuAndHUD?.saveActiveNyxMatch?.(),
+          captureNetSnap: () => global.NyxMenuAndHUD?._captureNetSnap?.() || null,
+          restoreNetSnap: (snap) => global.NyxMenuAndHUD?._applyRemoteSnapshot?.(snap),
+          getTurnLog: () => global.NetTurnLog,
+          despawnMatch: () => { global.NyxNPC?.cancelScheduledTurn?.(); global.NyxRenderer?.clearTransientFX?.(); global.NyxState?.clearToMenu?.(); },
+          refreshUI: () => { global.NyxMenuAndHUD?.syncAll?.(); }
+        };
+      }
+      if (id === 'polyeris') {
+        return {
+          id,
+          menu: () => global.PolyerisMenuAndHUD,
+          stateObj: () => global.PolyerisState,
+          isMatchStarted: () => !!global.PolyerisState?.gameStarted,
+          getActivePlayerIndex: () => global.PolyerisState?.turnCursor || 0,
+          getPlayerCount: () => global.PolyerisState?.turnOrder?.length || 2,
+          getLocalPlayerCount: () => global.PolyerisState?.getActiveRoster?.().length || 2,
+          saveMatch: () => global.PolyerisMenuAndHUD?.saveActivePolyerisMatch?.(),
+          captureNetSnap: () => global.PolyerisMenuAndHUD?._captureNetSnap?.() || null,
+          restoreNetSnap: (snap) => global.PolyerisMenuAndHUD?._applyRemoteSnapshot?.(snap),
+          getTurnLog: () => global.NetTurnLog,
+          despawnMatch: () => { global.PolyerisNPC?.cancel?.(); global.PolyerisRenderer?.clearSelection?.(); global.PolyerisState?.clearToMenu?.(); },
+          refreshUI: () => { global.PolyerisMenuAndHUD?.syncAll?.(); }
+        };
+      }
+      return {
+        id: 'puzzle',
+        menu: () => global.GameSettingsCanvas,
+        stateObj: () => global.GameState,
+        isMatchStarted: () => !!global.GameState?.matchStarted,
+        getActivePlayerIndex: () => global.GameState?.activePlayerIndex || 0,
+        getPlayerCount: () => global.GameState?.playerCount || global.GameState?.players?.length || 1,
+        getLocalPlayerCount: () => global.GameSettingsCanvas?.config?.playerCount || 1,
+        saveMatch: () => global.MemoryCardManager?.saveActivePuzzleMatch?.(),
+        captureNetSnap: () => global.MemoryCardManager?.capturePuzzleState?.(),
+        restoreNetSnap: (snap) => global.MemoryCardManager?.restorePuzzleState?.(snap),
+        getTurnLog: () => global.TurnLogManager,
+        despawnMatch: () => global.MatchOrchestrator?.despawnBoardSilently?.(global.GameState),
+        refreshUI: () => { global.GameState?.syncUI?.(); global.UIDeckSync?.syncMaterialsTrayWithGameState?.(); global.BoardRenderer?.render?.(); }
+      };
+    }
+
     _isMatchActive() {
-      return !!(this.matchStarted || global.GameState?.matchStarted);
+      return !!(this.matchStarted || this.getActiveGameAdapter().isMatchStarted());
     }
 
     init(dom = {}) {
@@ -167,23 +230,26 @@
     }
 
     getDefaultPausedPlayerIndex() {
-      const g = global.GameState;
-      const cur = g?.activePlayerIndex || 0;
+      const ad = this.getActiveGameAdapter();
+      const cur = ad.getActivePlayerIndex();
       if (this.isSeatLocal(cur)) return cur;
       if (this.isSeatLocal(this.lastLocalActivePlayerIndex)) return this.lastLocalActivePlayerIndex;
-      const count = g?.playerCount || g?.players?.length || 1;
+      const count = ad.getPlayerCount();
       for (let i = 0; i < count; i++) {
         if (this.isSeatLocal(i)) return i;
       }
       return cur;
     }
 
-    /** Returns true when offline OR when the active Puzzle turn strictly belongs to this peer. */
+    /** Returns true when offline OR when the active turn belongs to this peer (NPC turns require Host). */
     isLocalPlayersTurn() {
       if (this.role === 'offline') return true;
-      const g = global.GameState;
-      if (!g || !g.matchStarted) return this.role === 'host';
-      return this.isSeatLocal(g.activePlayerIndex || 0);
+      const ad = this.getActiveGameAdapter();
+      if (!ad.isMatchStarted()) return this.role === 'host';
+      const idx = ad.getActivePlayerIndex();
+      const seat = this.roomSeats?.[idx];
+      if (seat?.isNpc) return this.role === 'host';
+      return this.isSeatLocal(idx);
     }
 
     // ── TRANSPORT PUBLISH & INCOMING DISPATCH ───────────────────────────────
@@ -206,7 +272,7 @@
           if (this.role === 'host') this._broadcastRoster?.();
           else if (this.role === 'guest') {
             this._sendHello();
-            if (global.GameState?.matchStarted) this.requestLogCatchUp?.();
+            if (this.getActiveGameAdapter().isMatchStarted()) this.requestLogCatchUp?.();
           }
           if (this._pendingSync?.msg) this._publishRoom(this._pendingSync.msg, '*');
           this._notifyLobbyUpdate?.();
@@ -216,11 +282,15 @@
 
     _sendHello() {
       const prof = global.MemoryCardManager?.getProfile?.() || { name: 'Guest' };
+      const gid = this.getActiveGameId();
+      const seatPrefs = this._collectLocalSeatPrefs ? this._collectLocalSeatPrefs(gid) : null;
       this._publishRoom({
         type: 'HELLO',
+        gameId: gid,
         peerId: this.myPeerId,
         name: prof.name || 'Guest',
-        localPlayerCount: this.localPlayerCount
+        localPlayerCount: this.localPlayerCount,
+        seatPrefs
       });
     }
 

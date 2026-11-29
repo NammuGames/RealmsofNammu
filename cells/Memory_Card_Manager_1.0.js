@@ -12,7 +12,8 @@
     PROFILE: 'nammu_mc_v1_profile',
     PRESETS: 'nammu_mc_v1_puzzle_presets',
     SAVES: 'nammu_mc_v1_saves',
-    DIRTY: 'nammu_mc_v1_dirty'
+    DIRTY: 'nammu_mc_v1_dirty',
+    SELECTED_MATCH: 'nammu_mc_v1_puzzle_selected_match'
   };
   const MAX_SAVES = 48;
   const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -29,6 +30,23 @@
   function formatTagNumber(num) {
     const n = Math.max(1, Math.min(999, Number(num) || 1));
     return String(n).padStart(3, '0');
+  }
+
+  function normalizeGameId(gameId, fallback = 'puzzle') {
+    const g = String(gameId || '').trim().toLowerCase();
+    return g || fallback;
+  }
+
+  function getKeysForGame(gameId) {
+    const g = normalizeGameId(gameId);
+    if (g === 'puzzle') return KEYS;
+    return {
+      PROFILE: KEYS.PROFILE,
+      PRESETS: `nammu_mc_v1_${g}_presets`,
+      SAVES: `nammu_mc_v1_${g}_saves`,
+      DIRTY: `nammu_mc_v1_${g}_dirty`,
+      SELECTED_MATCH: `nammu_mc_v1_${g}_selected_match`
+    };
   }
 
   function inferMatchType(entry) {
@@ -121,6 +139,7 @@
       this._puzzleHooked = false;
       this._presetSaveTimer = null;
       this.activeMatchId = null;
+      this.activeMatchIds = {};
       this.onDirtyChange = null;
     }
 
@@ -129,37 +148,102 @@
       return true;
     }
 
-    // ── SAVED / UNSAVED DIRTY STATE TRACKING ────────────────────────────────
-    isSaved() {
-      return localStorage.getItem(KEYS.DIRTY) !== '1';
+    resolveGameId(gameId = null) {
+      return normalizeGameId(gameId || global.HubGameLoader?.activeGameId || 'puzzle');
     }
 
-    getSavedStatusLabel() {
-      return this.isSaved() ? 'Saved' : 'Unsaved';
+    getStorageKeys(gameId = null) {
+      return getKeysForGame(this.resolveGameId(gameId));
     }
 
-    markUnsaved() {
-      localStorage.setItem(KEYS.DIRTY, '1');
-      this._notifyDirtyState();
+    getActiveMatchId(gameId = null) {
+      const g = this.resolveGameId(gameId);
+      if (g === 'puzzle') return this.activeMatchIds.puzzle || this.activeMatchId || null;
+      return this.activeMatchIds[g] || null;
     }
 
-    markSaved() {
-      localStorage.setItem(KEYS.DIRTY, '0');
-      this._notifyDirtyState();
+    setActiveMatchId(id, gameId = null) {
+      const g = this.resolveGameId(gameId);
+      this.activeMatchIds[g] = id || null;
+      if (g === 'puzzle') this.activeMatchId = id || null;
+      return this.activeMatchIds[g];
     }
 
-    _notifyDirtyState() {
-      if (typeof this.onDirtyChange === 'function') this.onDirtyChange(this.isSaved());
-      const gsc = global.GameSettingsCanvas;
-      const topTitle = gsc?.history?.length ? gsc.history[gsc.history.length - 1]?.title : '';
-      if (gsc?.active && (gsc.history.length <= 1 || topTitle === 'Memory Card' || topTitle === 'Root')) {
-        gsc.rebuildTopFrame?.();
+    getSelectedMatchId(gameId = null) {
+      const g = this.resolveGameId(gameId);
+      const keys = getKeysForGame(g);
+      try {
+        const id = localStorage.getItem(keys.SELECTED_MATCH) || '';
+        if (!id) return null;
+        if (typeof this.getSaveById === 'function' && !this.getSaveById(id, g)) {
+          localStorage.removeItem(keys.SELECTED_MATCH);
+          return null;
+        }
+        return id;
+      } catch {
+        return null;
       }
     }
 
-    /** Generates a unique 4-char Room Code not yet used in Saved Matches. */
-    generateUniqueRoomCode() {
-      const saves = this.getSavesMap();
+    setSelectedMatchId(id, gameId = null) {
+      const g = this.resolveGameId(gameId);
+      const keys = getKeysForGame(g);
+      try {
+        if (id) localStorage.setItem(keys.SELECTED_MATCH, String(id));
+        else localStorage.removeItem(keys.SELECTED_MATCH);
+      } catch {}
+      return id || null;
+    }
+
+    // ── SAVED / UNSAVED DIRTY STATE TRACKING (PER-GAME) ─────────────────────
+    isSaved(gameId = null) {
+      const keys = this.getStorageKeys(gameId);
+      return localStorage.getItem(keys.DIRTY) !== '1';
+    }
+
+    getSavedStatusLabel(gameId = null) {
+      return this.isSaved(gameId) ? 'Saved' : 'Unsaved';
+    }
+
+    markUnsaved(gameId = null) {
+      const g = this.resolveGameId(gameId);
+      localStorage.setItem(getKeysForGame(g).DIRTY, '1');
+      this._notifyDirtyState(g);
+    }
+
+    markSaved(gameId = null) {
+      const g = this.resolveGameId(gameId);
+      localStorage.setItem(getKeysForGame(g).DIRTY, '0');
+      this._notifyDirtyState(g);
+    }
+
+    _notifyDirtyState(gameId = null) {
+      const g = this.resolveGameId(gameId);
+      if (typeof this.onDirtyChange === 'function') this.onDirtyChange(this.isSaved(g), g);
+      if (g === 'puzzle') {
+        const gsc = global.GameSettingsCanvas;
+        const topTitle = gsc?.history?.length ? gsc.history[gsc.history.length - 1]?.title : '';
+        if (gsc?.active && (gsc.history.length <= 1 || topTitle === 'Memory Card' || topTitle === 'Root')) {
+          gsc.rebuildTopFrame?.();
+        }
+      } else if (g === 'polyeris') {
+        const pm = global.PolyerisMenuAndHUD;
+        const topTitle = pm?.getCurrentPageTitle?.() || '';
+        if (pm?.active && (pm.history?.length <= 1 || topTitle === 'Memory Card' || topTitle === 'Game Menu')) {
+          pm.buildScene?.();
+        }
+      } else if (g === 'nyx_nox_nott') {
+        const nm = global.NyxMenuAndHUD;
+        const topTitle = nm?.getCurrentPageTitle?.() || '';
+        if (nm?.active && (nm.history?.length <= 1 || topTitle === 'Memory Card' || topTitle === 'Game Menu')) {
+          nm.buildScene?.();
+        }
+      }
+    }
+
+    /** Generates a unique 4-char Room Code not yet used in this game's Saved Matches. */
+    generateUniqueRoomCode(gameId = null) {
+      const saves = this.getSavesMap(gameId);
       const used = new Set(Object.values(saves).map(s => s?.roomCode).filter(Boolean));
       for (let i = 0; i < 64; i++) {
         const candidate = makeCode(4);
@@ -168,12 +252,13 @@
       return makeCode(6);
     }
 
-    /** Allocates the lowest unused 3-digit tag ('001'..'999') globally across all local matches & drafts. */
-    allocateMatchTagNumber(savesMap = null) {
-      const saves = savesMap || safeParse(localStorage.getItem(KEYS.SAVES), {});
+    /** Allocates the lowest unused 3-digit tag ('001'..'999') within this game's matches & drafts. */
+    allocateMatchTagNumber(savesMap = null, gameId = null) {
+      const g = this.resolveGameId(gameId);
+      const saves = savesMap || safeParse(localStorage.getItem(getKeysForGame(g).SAVES), {});
       const used = new Set();
       Object.values(saves).forEach((s) => {
-        if (s && typeof s.tagNumber === 'string' && /^\d{3}$/.test(s.tagNumber)) {
+        if (s && normalizeGameId(s.game || 'puzzle') === g && typeof s.tagNumber === 'string' && /^\d{3}$/.test(s.tagNumber)) {
           used.add(s.tagNumber);
         }
       });
@@ -184,14 +269,22 @@
       return formatTagNumber(999);
     }
 
-    /** Normalizes legacy/imported match entries so every card has valid matchType & unique ### tag. */
-    normalizeSavesMap(rawMap = {}, persistIfChanged = true) {
+    /** Normalizes legacy/imported match entries scoped strictly to gameId. */
+    normalizeSavesMap(rawMap = {}, persistIfChanged = true, gameId = null) {
+      const g = this.resolveGameId(gameId);
+      const keys = getKeysForGame(g);
       const src = rawMap && typeof rawMap === 'object' ? rawMap : {};
       const usedTags = new Set();
       let changed = false;
 
-      // Pass 1: preserve valid unique tags in oldest-first order for stability
-      const entries = Object.values(src).filter(e => e && typeof e === 'object' && e.id);
+      // Drop foreign-game entries from this game's map and preserve valid unique tags oldest-first
+      const entries = Object.values(src).filter(e => {
+        if (!e || typeof e !== 'object' || !e.id) return false;
+        const eg = normalizeGameId(e.game || 'puzzle');
+        if (eg !== g) { delete src[e.id]; changed = true; return false; }
+        if (e.game !== g) { e.game = g; changed = true; }
+        return true;
+      });
       entries.sort((a, b) => (a.createdAt || a.updatedAt || 0) - (b.createdAt || b.updatedAt || 0));
 
       for (const e of entries) {
@@ -215,7 +308,6 @@
         }
       }
 
-      // Pass 2: assign lowest unused 001..999 to any missing/colliding tags
       for (const e of entries) {
         if (!e.tagNumber) {
           let chosen = '999';
@@ -229,7 +321,7 @@
       }
 
       if (changed && persistIfChanged) {
-        try { localStorage.setItem(KEYS.SAVES, JSON.stringify(src)); } catch {}
+        try { localStorage.setItem(keys.SAVES, JSON.stringify(src)); } catch {}
       }
       return src;
     }
@@ -268,7 +360,7 @@
       const nextCustomJson = JSON.stringify(payload.customPresets || []);
       localStorage.setItem(KEYS.PRESETS, JSON.stringify(payload));
       if (!opts.silent && prevRaw !== null && prevCustomJson !== nextCustomJson) {
-        this.markUnsaved();
+        this.markUnsaved('puzzle');
       }
       return true;
     }
@@ -301,6 +393,6 @@
     }
   }
 
-  MemoryCardManagerClass._helpers = { KEYS, MAX_SAVES, safeParse, deepClone, formatTagNumber, inferMatchType };
+  MemoryCardManagerClass._helpers = { KEYS, MAX_SAVES, safeParse, deepClone, formatTagNumber, inferMatchType, normalizeGameId, getKeysForGame };
   global.MemoryCardManagerClass = MemoryCardManagerClass;
 })(typeof window !== 'undefined' ? window : this);

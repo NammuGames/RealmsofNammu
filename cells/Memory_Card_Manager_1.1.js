@@ -15,15 +15,17 @@
     return;
   }
 
-  const { KEYS, MAX_SAVES, safeParse, deepClone, inferMatchType } = MCM._helpers;
+  const { KEYS, MAX_SAVES, safeParse, deepClone, inferMatchType, normalizeGameId, getKeysForGame } = MCM._helpers;
 
-  function persistTrimmedSaves(saves) {
+  function persistTrimmedSaves(saves, gameId = 'puzzle') {
+    const keys = getKeysForGame(gameId);
     const ordered = Object.values(saves).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
     const trimmed = {};
     ordered.slice(0, MAX_SAVES).forEach(s => { if (s?.id) trimmed[s.id] = s; });
-    localStorage.setItem(KEYS.SAVES, JSON.stringify(trimmed));
+    localStorage.setItem(keys.SAVES, JSON.stringify(trimmed));
     return trimmed;
   }
+  MCM._helpers.persistTrimmedSaves = persistTrimmedSaves;
 
   function buildPresetSnapshotFromMatch(source) {
     if (source?.presetSnapshot) return deepClone(source.presetSnapshot);
@@ -81,16 +83,16 @@
 
     const net = global.NetworkP2PManager;
     const isOnlineNet = !!(net && net.role !== 'offline');
-    const saves = this.getSavesMap();
-    let existing = matchId ? saves[matchId] : (this.activeMatchId ? saves[this.activeMatchId] : null);
+    const saves = this.getSavesMap('puzzle');
+    let existing = matchId ? saves[matchId] : (this.getActiveMatchId('puzzle') ? saves[this.getActiveMatchId('puzzle')] : null);
 
     const candidateCode = String(opts.roomCode || g.roomCode || existing?.roomCode || (isOnlineNet ? net.roomCode : '') || '').toUpperCase();
     if (!existing && candidateCode) {
       existing = Object.values(saves).find(s => !s?.isDraft && String(s?.roomCode || '').toUpperCase() === candidateCode) || null;
     }
 
-    const id = existing?.id || matchId || this.activeMatchId || `puzzle_${Date.now()}`;
-    this.activeMatchId = id;
+    const id = existing?.id || matchId || this.getActiveMatchId('puzzle') || `puzzle_${Date.now()}`;
+    this.setActiveMatchId(id, 'puzzle');
 
     let matchType = opts.matchType;
     if (!matchType) {
@@ -107,7 +109,7 @@
     const roleBadge = (matchType === 'Host') ? 'Host' : 'Player';
     const roomCode = candidateCode || (lobbyMode === 'Online' ? this.generateUniqueRoomCode() : '');
     const matchName = opts.matchName || g.matchName || existing?.matchName || (roomCode ? `Match ${roomCode}` : 'Saved Match');
-    const tagNumber = existing?.tagNumber || this.allocateMatchTagNumber(saves);
+    const tagNumber = existing?.tagNumber || this.allocateMatchTagNumber(saves, 'puzzle');
 
     let rosterMeta = existing?.rosterMeta ? deepClone(existing.rosterMeta) : null;
     if (isOnlineNet && typeof net.getRosterMetadata === 'function') {
@@ -153,60 +155,51 @@
     };
   };
 
-  proto.findSaveByRoomCode = function(roomCode) {
+  proto.findSaveByRoomCode = function(roomCode, gameId = null) {
     const code = String(roomCode || '').trim().toUpperCase();
     if (!code) return null;
-    return this.listSaves().find(s => !s?.isDraft && String(s?.roomCode || '').toUpperCase() === code) || null;
+    return this.listSaves(gameId).find(s => !s?.isDraft && String(s?.roomCode || '').toUpperCase() === code) || null;
   };
 
-  /** Creates a new editable Draft card with this device's next unique ### tag. */
-  proto.createDraft = function(opts = {}) {
+  /** Creates a new editable Draft card exclusively within its game with a unique ### tag. */
+  proto.createDraft = function(opts = {}, gameId = null) {
     const cleanName = String(opts.name || opts.matchName || '').trim();
     if (!cleanName) return null;
-    const saves = this.getSavesMap();
-    const id = opts.id || `draft_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-    const tagNumber = this.allocateMatchTagNumber(saves);
-    const presetSnap = opts.presetSnapshot ? deepClone(opts.presetSnapshot) : buildPresetSnapshotFromMatch(opts);
+    const gId = this.resolveGameId(gameId || opts.game);
+    const saves = this.getSavesMap(gId);
+    const id = opts.id || `${gId}_draft_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const tagNumber = this.allocateMatchTagNumber(saves, gId);
+    const isPuzzle = (gId === 'puzzle');
+    const presetSnap = isPuzzle ? (opts.presetSnapshot ? deepClone(opts.presetSnapshot) : buildPresetSnapshotFromMatch(opts)) : null;
     const mc = opts.matchConfig ? deepClone(opts.matchConfig) : (presetSnap?.match ? deepClone({ ...presetSnap.match, presetName: presetSnap.name }) : null);
     const now = Date.now();
 
     const draft = {
-      id,
-      game: 'puzzle',
-      name: cleanName,
-      matchName: cleanName,
-      matchType: 'Draft',
-      tagNumber,
-      isDraft: true,
-      matchStarted: false,
-      isLobbyPlaceholder: false,
-      roomCode: '',
-      roleBadge: 'Player',
-      lobbyMode: 'Local',
-      createdAt: now,
-      updatedAt: now,
-      round: 1,
+      id, game: gId, name: cleanName, matchName: cleanName, matchType: 'Draft', tagNumber,
+      isDraft: true, matchStarted: false, isLobbyPlaceholder: false, roomCode: '', roleBadge: 'Player', lobbyMode: 'Local',
+      createdAt: now, updatedAt: now, round: 1,
       maxRounds: mc?.rounds ?? presetSnap?.match?.rounds ?? 144,
       isEndless: !!(mc?.isEndless ?? presetSnap?.match?.isEndless),
       boardRadius: mc?.boardRadius ?? presetSnap?.match?.boardRadius ?? 6,
       playerCount: Math.max(1, Math.min(6, Number(opts.playerCount) || 1)),
-      presetName: opts.presetName || mc?.presetName || presetSnap?.name || 'Meditate',
-      matchConfig: mc,
-      presetSnapshot: presetSnap,
-      rosterMeta: null,
-      boardTiles: []
+      presetName: opts.presetName || mc?.presetName || presetSnap?.name || (isPuzzle ? 'Meditate' : 'Standard'),
+      matchConfig: mc, presetSnapshot: presetSnap,
+      roster: opts.roster ? deepClone(opts.roster) : null,
+      presetId: opts.presetId || null, settings: opts.settings ? deepClone(opts.settings) : null,
+      rosterMeta: null, boardTiles: []
     };
 
     saves[id] = draft;
-    persistTrimmedSaves(saves);
-    this.markUnsaved();
+    persistTrimmedSaves(saves, gId);
+    this.markUnsaved(gId);
     return draft;
   };
 
   /** Updates an existing Draft card's editable settings while preserving its id and ### tag. */
-  proto.updateDraft = function(draftId, patch = {}) {
+  proto.updateDraft = function(draftId, patch = {}, gameId = null) {
     if (!draftId) return null;
-    const saves = this.getSavesMap();
+    const gId = this.resolveGameId(gameId);
+    const saves = this.getSavesMap(gId);
     const existing = saves[draftId];
     if (!existing || existing.matchType !== 'Draft') return null;
 
@@ -221,6 +214,9 @@
       presetName: patch.presetName !== undefined ? patch.presetName : existing.presetName,
       matchConfig: patch.matchConfig !== undefined ? deepClone(patch.matchConfig) : existing.matchConfig,
       presetSnapshot: patch.presetSnapshot !== undefined ? deepClone(patch.presetSnapshot) : existing.presetSnapshot,
+      roster: patch.roster !== undefined ? deepClone(patch.roster) : existing.roster,
+      presetId: patch.presetId !== undefined ? patch.presetId : existing.presetId,
+      settings: patch.settings !== undefined ? deepClone(patch.settings) : existing.settings,
       maxRounds: patch.matchConfig?.rounds ?? patch.presetSnapshot?.match?.rounds ?? existing.maxRounds,
       isEndless: !!(patch.matchConfig?.isEndless ?? patch.presetSnapshot?.match?.isEndless ?? existing.isEndless),
       boardRadius: patch.matchConfig?.boardRadius ?? patch.presetSnapshot?.match?.boardRadius ?? existing.boardRadius,
@@ -228,47 +224,54 @@
     });
 
     saves[draftId] = updated;
-    persistTrimmedSaves(saves);
-    this.markUnsaved();
+    persistTrimmedSaves(saves, gId);
+    this.markUnsaved(gId);
     return updated;
   };
 
-  /** Clones any Draft/Local/Host/Guest match's settings into a brand-new editable Draft card. */
-  proto.cloneMatchToDraft = function(sourceId, newName) {
-    const source = this.getSaveById(sourceId);
+  /** Clones any Draft/Local/Host/Guest match's settings into a brand-new editable Draft card in the same game. */
+  proto.cloneMatchToDraft = function(sourceId, newName, gameId = null) {
+    const gId = this.resolveGameId(gameId);
+    const source = this.getSaveById(sourceId, gId);
     if (!source) return null;
     const cleanName = String(newName || `${source.matchName || source.name || 'Match'} (Copy)`).trim();
-    const presetSnapshot = buildPresetSnapshotFromMatch(source);
-    const matchConfig = source.matchConfig ? deepClone(source.matchConfig) : deepClone({ ...presetSnapshot.match, presetName: presetSnapshot.name });
+    const isPuzzle = (gId === 'puzzle');
+    const presetSnapshot = isPuzzle ? buildPresetSnapshotFromMatch(source) : null;
+    const matchConfig = source.matchConfig ? deepClone(source.matchConfig) : (presetSnapshot ? deepClone({ ...presetSnapshot.match, presetName: presetSnapshot.name }) : null);
     return this.createDraft({
+      game: gId,
       name: cleanName,
       playerCount: source.playerCount || 1,
-      presetName: source.presetName || presetSnapshot.name || 'Custom',
+      presetName: source.presetName || presetSnapshot?.name || 'Custom',
       matchConfig,
-      presetSnapshot
-    });
+      presetSnapshot,
+      roster: source.roster,
+      presetId: source.presetId,
+      settings: source.settings
+    }, gId);
   };
 
   /** Promotes an armed Draft card in place to a started Local/Host match, preserving its ### tag. */
   proto.promoteDraftToStarted = function(draftId, opts = {}) {
     if (!draftId) return this.saveActivePuzzleMatch(null, opts);
-    this.activeMatchId = draftId;
+    this.setActiveMatchId(draftId, 'puzzle');
     return this.saveActivePuzzleMatch(draftId, opts);
   };
 
   /** Guests no longer persist premature lobby cards before match start; only started matches save. */
   proto.saveJoinedLobbyMatch = function(info = {}) {
     if (!info || !info.matchStarted) return null;
+    const gId = this.resolveGameId(info.game);
     const code = String(info.roomCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
     if (!code) return null;
-    const saves = this.getSavesMap();
+    const saves = this.getSavesMap(gId);
     const existing = Object.values(saves).find(s => !s?.isDraft && String(s?.roomCode || '').toUpperCase() === code) || null;
     const id = existing?.id || `match_${code}`;
-    const tagNumber = existing?.tagNumber || this.allocateMatchTagNumber(saves);
+    const tagNumber = existing?.tagNumber || this.allocateMatchTagNumber(saves, gId);
     const matchName = info.matchName || existing?.matchName || `Match ${code}`;
     const snap = Object.assign({}, existing || {}, {
       id,
-      game: 'puzzle',
+      game: gId,
       name: matchName,
       matchName,
       matchType: 'Guest',
@@ -293,15 +296,15 @@
     });
 
     saves[id] = snap;
-    persistTrimmedSaves(saves);
-    this.markUnsaved();
+    persistTrimmedSaves(saves, gId);
+    this.markUnsaved(gId);
     return snap;
   };
 
   proto.saveActivePuzzleMatch = function(matchId = null, opts = {}) {
     const snap = this.capturePuzzleState(matchId, opts);
     if (!snap) return null;
-    const saves = this.getSavesMap();
+    const saves = this.getSavesMap('puzzle');
     const code = String(snap.roomCode || '').toUpperCase();
     if (code) {
       Object.keys(saves).forEach((k) => {
@@ -313,36 +316,47 @@
       });
     }
     saves[snap.id] = snap;
-    persistTrimmedSaves(saves);
-    this.markUnsaved();
+    persistTrimmedSaves(saves, 'puzzle');
+    this.markUnsaved('puzzle');
     return snap;
   };
 
-  proto.getSavesMap = function() {
-    const raw = safeParse(localStorage.getItem(KEYS.SAVES), {});
-    return this.normalizeSavesMap(raw, true);
+  proto.getSavesMap = function(gameId = null) {
+    const gId = this.resolveGameId(gameId);
+    const keys = getKeysForGame(gId);
+    const raw = safeParse(localStorage.getItem(keys.SAVES), {});
+    return this.normalizeSavesMap(raw, true, gId);
   };
 
-  proto.getSaveById = function(id) {
+  proto.getSaveById = function(id, gameId = null) {
     if (!id) return null;
-    return this.getSavesMap()[id] || null;
+    return this.getSavesMap(gameId)[id] || null;
   };
 
-  proto.listSaves = function() {
-    return Object.values(this.getSavesMap()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  proto.listSaves = function(gameId = null) {
+    return Object.values(this.getSavesMap(gameId)).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   };
 
-  proto.deleteSavedMatch = function(matchId) {
+  proto.deleteSavedMatch = function(matchId, gameId = null) {
     if (!matchId) return false;
-    const saves = this.getSavesMap();
+    const gId = this.resolveGameId(gameId);
+    const keys = getKeysForGame(gId);
+    const saves = this.getSavesMap(gId);
     if (!saves[matchId]) return false;
     delete saves[matchId];
-    localStorage.setItem(KEYS.SAVES, JSON.stringify(saves));
-    if (this.activeMatchId === matchId) this.activeMatchId = null;
-    const gsc = global.GameSettingsCanvas;
-    if (gsc && gsc.selectedSavedMatchId === matchId) gsc.selectedSavedMatchId = null;
-    if (gsc && gsc.armedDraftId === matchId) gsc.armedDraftId = null;
-    this.markUnsaved();
+    localStorage.setItem(keys.SAVES, JSON.stringify(saves));
+    if (this.getActiveMatchId(gId) === matchId) this.setActiveMatchId(null, gId);
+    if (this.getSelectedMatchId?.(gId) === matchId) this.setSelectedMatchId(null, gId);
+    if (gId === 'puzzle') {
+      const gsc = global.GameSettingsCanvas;
+      if (gsc && gsc.selectedSavedMatchId === matchId) gsc.selectedSavedMatchId = null;
+      if (gsc && gsc.armedDraftId === matchId) gsc.armedDraftId = null;
+    } else if (gId === 'nyx_nox_nott' && global.NyxMenuAndHUD?._armedMatchId === matchId) {
+      global.NyxMenuAndHUD._armedMatchId = null;
+    } else if (gId === 'polyeris' && global.PolyerisMenuAndHUD?._armedMatchId === matchId) {
+      global.PolyerisMenuAndHUD._armedMatchId = null;
+    }
+    this.markUnsaved(gId);
     return true;
   };
   proto.deleteMatch = proto.deleteSavedMatch;
@@ -445,7 +459,7 @@
       global.BoardRenderer.currentBoardRadius = g.boardRadius;
       if (needCamReset) global.BoardRenderer.resetCamera?.();
     }
-    this.activeMatchId = snap.id || this.activeMatchId;
+    this.setActiveMatchId(snap.id || this.getActiveMatchId('puzzle'), 'puzzle');
     if (snap.turnLog && global.TurnLogManager?.importState) {
       global.TurnLogManager.importState(snap.turnLog);
     }

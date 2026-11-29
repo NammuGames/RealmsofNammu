@@ -36,11 +36,23 @@
 
     /** Registers built-in Nammu Games entries. */
     registerDefaults() {
+      this.registerGame('nyx_nox_nott', {
+        id: 'nyx_nox_nott',
+        title: 'Nyx, Nox, Nott',
+        basePath: 'Nyx_Nox_Nott_1.0/',
+        entryScript: 'Nyx_Nox_Nott_1.0/game_entry.js'
+      });
       this.registerGame('puzzle', {
         id: 'puzzle',
         title: 'Hex Flower Puzzle',
-        basePath: 'Puzzle_Test_2.4/',
-        entryScript: 'Puzzle_Test_2.4/game_entry.js'
+        basePath: 'Puzzle_Test_2.5/',
+        entryScript: 'Puzzle_Test_2.5/game_entry.js'
+      });
+      this.registerGame('polyeris', {
+        id: 'polyeris',
+        title: 'Polyeris',
+        basePath: 'Polyeris_1.0/',
+        entryScript: 'Polyeris_1.0/game_entry.js'
       });
     }
 
@@ -299,7 +311,9 @@
           }
           await entry.mount(this.hubContext, meta, opts);
         } else if (!opts.invisibleMount && !opts.skipAutoMenu) {
-          global.GameSettingsCanvas?.openSetupMenu?.('btn-nav-menu', { silent: true });
+          const entry = global.GAME_ENTRIES?.[id];
+          if (typeof entry?.openSetupMenu === 'function') entry.openSetupMenu({ silent: true });
+          else global.GameSettingsCanvas?.openSetupMenu?.('btn-nav-menu', { silent: true });
         }
 
         if (engine && !opts.invisibleMount) {

@@ -1,0 +1,244 @@
+/**
+ * @fileoverview Nyx_Nox_Nott_1.0/cells/Nyx_Rules.js - Alignment, Flanking Capture & Move Rules
+ * @description Implements Nyx, Nox, Nott rules on the 6-ring bilateral hex grid:
+ * - Each player's 1st move restricted to within 2 rings of center (hexDistance <= 2).
+ * - 6 line axes / 12 rays (3 primary hex axes + 3 diagonal hex axes).
+ * - Flanking capture of any 2 opponent tokens ([You]-[OppA]-[OppB]-[You]).
+ * - Win by 5+ in a row along any of the 6 axes or reaching captureTarget.
+ * Strictly adheres to the 500-line hard cap and underscore naming conventions.
+ */
+
+(function(global) {
+  'use strict';
+
+  // 3 Primary Hex Axes + 3 Diagonal Hex Axes (spaced cleanly every 30 deg)
+  const PRIMARY_AXES = Object.freeze([
+    [1, -1], // East - West (0 deg)
+    [1, 0],  // NE - SW (60 deg)
+    [0, 1]   // NW - SE (120 deg)
+  ]);
+
+  const DIAGONAL_AXES = Object.freeze([
+    [1, 1],  // Vertical Spine (90 deg)
+    [2, -1], // ENE - WSW Diagonal (30 deg)
+    [-1, 2]  // NNW - SSE Diagonal (150 deg)
+  ]);
+
+  const LINE_AXES = Object.freeze([...PRIMARY_AXES, ...DIAGONAL_AXES]);
+
+  const ALL_RAYS = Object.freeze(
+    LINE_AXES.flatMap(([dq, dr]) => [[dq, dr], [-dq, -dr]])
+  );
+
+  function hexDistance(q, r) {
+    if (global.HexMath?.hexDistance) return global.HexMath.hexDistance(q, r);
+    return ((q >= 0 && r >= 0) || (q <= 0 && r <= 0))
+      ? (Math.abs(q) + Math.abs(r))
+      : Math.max(Math.abs(q), Math.abs(r));
+  }
+
+  class NyxRulesClass {
+    constructor() {
+      this.LINE_AXES = LINE_AXES;
+      this.ALL_RAYS = ALL_RAYS;
+    }
+
+    hexDistance(q, r) {
+      return hexDistance(q, r);
+    }
+
+    isInsideBoard(q, r, radius = null) {
+      const rLim = (radius !== null && radius !== undefined) ? radius : (global.NyxState?.boardRadius ?? 6);
+      return hexDistance(q, r) <= rLim;
+    }
+
+    canPlaceAt(state, q, r, player = null) {
+      if (!state || !state.matchStarted || state.gameOver) return false;
+      const actor = player || state.getActivePlayer();
+      if (!actor) return false;
+      const tile = state.getTile(q, r);
+      if (!tile || tile.owner !== null) return false;
+
+      // Each player's first move must lie within the 2-ring flower radius of center (0,0)
+      if ((actor.movesPlayed || 0) === 0 && hexDistance(q, r) > (state.openingRadius ?? 2)) {
+        return false;
+      }
+      return true;
+    }
+
+    getLegalMoves(state, player = null) {
+      if (!state || !state.matchStarted || state.gameOver) return [];
+      const actor = player || state.getActivePlayer();
+      if (!actor) return [];
+      const firstMove = (actor.movesPlayed || 0) === 0;
+      const openRad = state.openingRadius ?? 2;
+      const moves = [];
+
+      for (const tile of state.board.values()) {
+        if (tile.owner !== null) continue;
+        if (firstMove && hexDistance(tile.q, tile.r) > openRad) continue;
+        moves.push({ q: tile.q, r: tile.r, key: tile.key });
+      }
+      return moves;
+    }
+
+    /**
+     * Checks all 12 rays from (q, r) for flanking captures of ANY 2 opponent tokens:
+     * [You (placed)] -> [OppA] -> [OppB] -> [You].
+     * @returns {{ pairsCount: number, capturedTiles: Array<Object>, pairRays: Array<Object> }}
+     */
+    findFlankedCaptures(board, q, r, playerId) {
+      const capturedTiles = [];
+      const seenKeys = new Set();
+      const pairRays = [];
+
+      for (const [dq, dr] of ALL_RAYS) {
+        const t1 = board.get(`${q + dq},${r + dr}`);
+        const t2 = board.get(`${q + dq * 2},${r + dr * 2}`);
+        const t3 = board.get(`${q + dq * 3},${r + dr * 3}`);
+
+        if (t1 && t2 && t3 &&
+            t1.owner !== null && t1.owner !== playerId &&
+            t2.owner !== null && t2.owner !== playerId &&
+            t3.owner === playerId) {
+          pairRays.push({
+            dq, dr,
+            anchorKey: `${q},${r}`,
+            endKey: t3.key,
+            targets: [t1, t2]
+          });
+          if (!seenKeys.has(t1.key)) { seenKeys.add(t1.key); capturedTiles.push(t1); }
+          if (!seenKeys.has(t2.key)) { seenKeys.add(t2.key); capturedTiles.push(t2); }
+        }
+      }
+
+      return { pairsCount: pairRays.length, capturedTiles, pairRays };
+    }
+
+    /**
+     * Scans all 6 axes (orthogonal + diagonal) from (q, r) for winLength+ contiguous tokens owned by playerId.
+     * Returns array of winning tile keys (length >= winLength) or null.
+     */
+    findWinningLine(board, q, r, playerId, winLength = 5) {
+      const targetLen = Math.max(3, Math.min(12, Math.round(Number(winLength) || 5)));
+      const scanSteps = Math.max(6, targetLen + 2);
+      let bestLine = null;
+
+      for (const [dq, dr] of LINE_AXES) {
+        const backward = [];
+        for (let step = 1; step <= scanSteps; step++) {
+          const t = board.get(`${q - dq * step},${r - dr * step}`);
+          if (t && t.owner === playerId) backward.push(t.key);
+          else break;
+        }
+        backward.reverse();
+
+        const forward = [];
+        for (let step = 1; step <= scanSteps; step++) {
+          const t = board.get(`${q + dq * step},${r + dr * step}`);
+          if (t && t.owner === playerId) forward.push(t.key);
+          else break;
+        }
+
+        const lineKeys = [...backward, `${q},${r}`, ...forward];
+        if (lineKeys.length >= targetLen && (!bestLine || lineKeys.length > bestLine.length)) {
+          bestLine = lineKeys;
+        }
+      }
+
+      return bestLine;
+    }
+
+    /**
+     * Executes a single token placement, resolves 12-ray flanked captures, checks wins/draw,
+     * and advances to the next player unless gameOver.
+     */
+    applyMove(state, q, r, opts = {}) {
+      if (!state) return { ok: false, reason: 'no_state' };
+      const player = state.getActivePlayer();
+      if (!player || !this.canPlaceAt(state, q, r, player)) {
+        return { ok: false, reason: 'illegal_move' };
+      }
+
+      if (!opts.skipUndoRecord) {
+        state.undoStack.push(state.captureSnapshot());
+      }
+
+      const tile = state.getTile(q, r);
+      tile.owner = player.id;
+      tile.color = player.color;
+      player.movesPlayed++;
+
+      if (global.NetTurnLog && !global.NetworkP2PManager?._applyingRemote) {
+        global.NetTurnLog.beginTurnCapture('nyx_nox_nott');
+      }
+
+      const capResult = this.findFlankedCaptures(state.board, q, r, player.id);
+      const capturedInfo = capResult.capturedTiles.map(ct => ({
+        q: ct.q, r: ct.r, key: ct.key, owner: ct.owner, color: ct.color
+      }));
+
+      capResult.capturedTiles.forEach(ct => {
+        ct.owner = null;
+        ct.color = null;
+      });
+      player.captures += capResult.pairsCount;
+
+      const winLen = state.winLength || 5;
+      const winLine = this.findWinningLine(state.board, q, r, player.id, winLen);
+      const capTarget = state.effectiveCaptureTarget || state.getEffectiveCaptureTarget();
+
+      state.lastMove = {
+        q, r, key: tile.key,
+        playerId: player.id,
+        color: player.color,
+        capturedKeys: capturedInfo.map(c => c.key),
+        capturesGained: capResult.pairsCount
+      };
+
+      if (winLine) {
+        state.gameOver = true;
+        state.winner = { playerId: player.id, reason: 'line', lineKeys: winLine, capturedKeys: [] };
+      } else if (player.captures >= capTarget) {
+        state.gameOver = true;
+        state.winner = { playerId: player.id, reason: 'capture', lineKeys: [], capturedKeys: state.lastMove.capturedKeys };
+      } else {
+        let hasAnyEmpty = false;
+        for (const bt of state.board.values()) {
+          if (bt.owner === null) { hasAnyEmpty = true; break; }
+        }
+        if (!hasAnyEmpty) {
+          state.gameOver = true;
+          state.winner = { playerId: null, reason: 'draw', lineKeys: [], capturedKeys: [] };
+        } else {
+          state.advanceTurn();
+        }
+      }
+      if (state.matchStarted) {
+        if (global.NetTurnLog && !global.NetworkP2PManager?._applyingRemote) {
+          global.NetTurnLog.finalizeTurnCapture('nyx_nox_nott', state.activePlayerIndex, state.turnNumber);
+        }
+        global.NyxMenuAndHUD?.saveActiveNyxMatch?.();
+        global.NetworkP2PManager?.onTurnAdvancementComplete?.();
+      }
+
+      return {
+        ok: true,
+        q, r, key: tile.key,
+        playerId: player.id,
+        capturesGained: capResult.pairsCount,
+        capturedInfo,
+        pairRays: capResult.pairRays,
+        winLine,
+        winner: state.winner,
+        nextPlayer: state.gameOver ? null : state.getActivePlayer()
+      };
+    }
+  }
+
+  const instance = new NyxRulesClass();
+  global.NyxRulesClass = NyxRulesClass;
+  global.NyxRules = instance;
+  global.ROLL_CALL = global.ROLL_CALL || new Map();
+  global.ROLL_CALL.set('Nyx_Rules', instance);
+})(typeof window !== 'undefined' ? window : this);

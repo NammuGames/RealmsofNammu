@@ -305,6 +305,19 @@
         return true;
       }
       if (this.history.length > 1) { this.popColumn(); return true; }
+      if (this.mode === 'setup' && global.HubGameLoader?.unloadCurrentGame) {
+        if (global.TurnConfirmPopup?.open && !global.TurnConfirmPopup.isOpen?.()) {
+          global.TurnConfirmPopup.open(() => {
+            global.HubGameLoader?.unloadCurrentGame?.();
+          }, {
+            isMenuModal: true,
+            promptText: 'Return to Hub?',
+            frameColor: '#ff9214',
+            isDouble: true
+          });
+        }
+        return true;
+      }
       this.close();
       return true;
     }

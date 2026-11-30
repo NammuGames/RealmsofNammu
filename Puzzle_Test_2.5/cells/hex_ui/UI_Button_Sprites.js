@@ -298,18 +298,17 @@
             if (this.title) {
               ctx.save();
               const fam = global.ACTIVE_FONT_FAMILY || '"Sci-Fae", "SciFaePseudoScript10", "Orbitron", sans-serif';
-              const baseSz = window.COSMOS_STATE?.sidebarBtnFontSize || 32;
-              const sz = String(this.title).length >= 7 ? Math.min(26, baseSz) : baseSz;
+              const sz = window.COSMOS_STATE?.sidebarBtnFontSize || 32;
               ctx.font = `700 ${sz}px ${fam}`;
               ctx.textAlign = 'center';
               ctx.textBaseline = 'middle';
               ctx.fillStyle = 'rgba(0, 0, 0, 0.75)';
               ctx.fillText(this.title, 1, 1);
-              ctx.fillStyle = baseColor;
+              ctx.fillStyle = '#ffffff';
               ctx.fillText(this.title, 0, 0);
               ctx.restore();
             }
-            const hk = this.hotkey !== undefined ? this.hotkey : (this.badge || '');
+            const hk = this.hotkey !== undefined ? this.hotkey : '';
             if (hk && !node.ghost) {
               self.drawCornerHotkey(ctx, hk, isRightSidebar, baseColor, isHovered, node);
             }

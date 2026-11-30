@@ -301,6 +301,18 @@
       listContainer.addChild(pod);
     });
 
+    if (this._ensureSelVisible && !isReentry && seats.length > 0 && this.listTrait) {
+      const slotTop = 136 + selIdx * 138, slotBot = slotTop + 124;
+      const curOff = this.listTrait.targetScrollOffset || 0;
+      const maxS = this.listTrait.getMaxScroll?.() || 0;
+      let nextOff = curOff;
+      if (slotTop + curOff < 40) nextOff = 40 - slotTop;
+      else if (slotBot + curOff > 760) nextOff = 760 - slotBot;
+      nextOff = Math.max(-maxS, Math.min(0, nextOff));
+      this.listTrait.targetScrollOffset = nextOff;
+      this.listTrait.scrollOffset = nextOff;
+    }
+    this._ensureSelVisible = false;
     this.listTrait.layoutChildren();
     this.containerNode.addChild(listContainer);
     if (this._textPopup) this._mountRoomTextPopup?.();

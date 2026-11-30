@@ -105,7 +105,12 @@
             dq, dr,
             anchorKey: `${q},${r}`,
             endKey: t3.key,
-            targets: [t1, t2]
+            anchor: { q, r, key: `${q},${r}` },
+            end: { q: t3.q, r: t3.r, key: t3.key },
+            targets: [
+              { q: t1.q, r: t1.r, key: t1.key, owner: t1.owner, color: t1.color, seedPhase: t1.seedPhase, seedTilt: t1.seedTilt },
+              { q: t2.q, r: t2.r, key: t2.key, owner: t2.owner, color: t2.color, seedPhase: t2.seedPhase, seedTilt: t2.seedTilt }
+            ]
           });
           if (!seenKeys.has(t1.key)) { seenKeys.add(t1.key); capturedTiles.push(t1); }
           if (!seenKeys.has(t2.key)) { seenKeys.add(t2.key); capturedTiles.push(t2); }
@@ -116,13 +121,13 @@
     }
 
     /**
-     * Scans all 6 axes (orthogonal + diagonal) from (q, r) for winLength+ contiguous tokens owned by playerId.
-     * Returns array of winning tile keys (length >= winLength) or null.
+     * Scans all 6 axes (orthogonal + diagonal) from (q, r) for ALL winLength+ contiguous lines owned by playerId.
+     * Returns array of winning tile-key arrays (empty if none).
      */
-    findWinningLine(board, q, r, playerId, winLength = 5) {
+    findAllWinningLines(board, q, r, playerId, winLength = 5) {
       const targetLen = Math.max(3, Math.min(12, Math.round(Number(winLength) || 5)));
       const scanSteps = Math.max(6, targetLen + 2);
-      let bestLine = null;
+      const lines = [];
 
       for (const [dq, dr] of LINE_AXES) {
         const backward = [];
@@ -141,11 +146,23 @@
         }
 
         const lineKeys = [...backward, `${q},${r}`, ...forward];
-        if (lineKeys.length >= targetLen && (!bestLine || lineKeys.length > bestLine.length)) {
-          bestLine = lineKeys;
-        }
+        if (lineKeys.length >= targetLen) lines.push(lineKeys);
       }
 
+      return lines;
+    }
+
+    /**
+     * Scans all 6 axes (orthogonal + diagonal) from (q, r) for winLength+ contiguous tokens owned by playerId.
+     * Returns longest array of winning tile keys (length >= winLength) or null.
+     */
+    findWinningLine(board, q, r, playerId, winLength = 5) {
+      const lines = this.findAllWinningLines(board, q, r, playerId, winLength);
+      if (lines.length === 0) return null;
+      let bestLine = lines[0];
+      for (let i = 1; i < lines.length; i++) {
+        if (lines[i].length > bestLine.length) bestLine = lines[i];
+      }
       return bestLine;
     }
 
@@ -160,6 +177,9 @@
         return { ok: false, reason: 'illegal_move' };
       }
 
+      const prevPlayerIdx = state.activePlayerIndex;
+      const prevTurnNum = state.turnNumber;
+
       if (!opts.skipUndoRecord) {
         state.undoStack.push(state.captureSnapshot());
       }
@@ -169,13 +189,10 @@
       tile.color = player.color;
       player.movesPlayed++;
 
-      if (global.NetTurnLog && !global.NetworkP2PManager?._applyingRemote) {
-        global.NetTurnLog.beginTurnCapture('nyx_nox_nott');
-      }
-
       const capResult = this.findFlankedCaptures(state.board, q, r, player.id);
       const capturedInfo = capResult.capturedTiles.map(ct => ({
-        q: ct.q, r: ct.r, key: ct.key, owner: ct.owner, color: ct.color
+        q: ct.q, r: ct.r, key: ct.key, owner: ct.owner, color: ct.color,
+        seedPhase: ct.seedPhase, seedTilt: ct.seedTilt
       }));
 
       capResult.capturedTiles.forEach(ct => {
@@ -185,7 +202,8 @@
       player.captures += capResult.pairsCount;
 
       const winLen = state.winLength || 5;
-      const winLine = this.findWinningLine(state.board, q, r, player.id, winLen);
+      const winLines = this.findAllWinningLines(state.board, q, r, player.id, winLen);
+      const winLine = winLines[0] || null;
       const capTarget = state.effectiveCaptureTarget || state.getEffectiveCaptureTarget();
 
       state.lastMove = {
@@ -198,10 +216,10 @@
 
       if (winLine) {
         state.gameOver = true;
-        state.winner = { playerId: player.id, reason: 'line', lineKeys: winLine, capturedKeys: [] };
+        state.winner = { playerId: player.id, reason: 'line', lineKeys: winLine, lines: winLines, capturedKeys: [] };
       } else if (player.captures >= capTarget) {
         state.gameOver = true;
-        state.winner = { playerId: player.id, reason: 'capture', lineKeys: [], capturedKeys: state.lastMove.capturedKeys };
+        state.winner = { playerId: player.id, reason: 'capture', lineKeys: [], lines: [], capturedKeys: state.lastMove.capturedKeys };
       } else {
         let hasAnyEmpty = false;
         for (const bt of state.board.values()) {
@@ -209,14 +227,17 @@
         }
         if (!hasAnyEmpty) {
           state.gameOver = true;
-          state.winner = { playerId: null, reason: 'draw', lineKeys: [], capturedKeys: [] };
+          state.winner = { playerId: null, reason: 'draw', lineKeys: [], lines: [], capturedKeys: [] };
         } else {
           state.advanceTurn();
         }
       }
-      if (state.matchStarted) {
+      if (state.matchStarted && !opts.fromReplay) {
         if (global.NetTurnLog && !global.NetworkP2PManager?._applyingRemote) {
-          global.NetTurnLog.finalizeTurnCapture('nyx_nox_nott', state.activePlayerIndex, state.turnNumber);
+          global.NetTurnLog.recordNyxMove?.(
+            { q, r, playerId: player.id, color: player.color },
+            prevPlayerIdx, prevTurnNum, state.activePlayerIndex, state.turnNumber
+          );
         }
         global.NyxMenuAndHUD?.saveActiveNyxMatch?.();
         global.NetworkP2PManager?.onTurnAdvancementComplete?.();
@@ -226,10 +247,12 @@
         ok: true,
         q, r, key: tile.key,
         playerId: player.id,
+        playerColor: player.color,
         capturesGained: capResult.pairsCount,
         capturedInfo,
         pairRays: capResult.pairRays,
         winLine,
+        winLines,
         winner: state.winner,
         nextPlayer: state.gameOver ? null : state.getActivePlayer()
       };

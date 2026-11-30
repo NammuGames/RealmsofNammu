@@ -59,13 +59,14 @@
       this.engine = null;
     }
 
-    clearTransientFX() {
+    clearTransientFX(opts = {}) {
       this.stagedPlacement = null;
       global.NyxBoardFX?.tileAnims?.clear?.();
       if (global.NyxBoardFX) {
-        global.NyxBoardFX.ripples = [];
+        if (!opts.keepRipplesAndArches) global.NyxBoardFX.ripples = [];
         global.NyxBoardFX.captureFX = [];
       }
+      global.NyxTurnFX?.clearTransient?.(opts);
     }
 
     getStandardZoom(boardR = null) {
@@ -93,7 +94,7 @@
       global.NyxBoardFX?.invalidateBackground?.();
     }
 
-    startMatch(boardR = 6) {
+    startMatch(boardR = 6, opts = {}) {
       this.placementCursor = { q: 0, r: 0 };
       this.stagedPlacement = null;
       this.upDownAxisState = 0;
@@ -101,10 +102,42 @@
       const fx = global.NyxBoardFX;
       if (fx) {
         fx.resetAll();
-        fx.startMatchStartAnim(boardR, () => this.triggerNPCIfNeeded());
+        const nyx = global.NyxState;
+        let hasPlaced = false;
+        if (nyx?.board) {
+          for (const t of nyx.board.values()) { if (t && t.owner !== null) { hasPlaced = true; break; } }
+        }
+        const h3Sec = global.H_TIMING?.THREE_BEATS_SEC ?? (3 * Math.pow(12, 8) / 1420405751.768);
+        const objectsFadeSec = (opts?.objectsFadeSec !== undefined)
+          ? opts.objectsFadeSec
+          : ((hasPlaced || nyx?.gameOver) ? h3Sec : 0);
+        fx.startMatchStartAnim(boardR, () => this._onTurnReady(), { objectsFadeSec, silent: !!opts?.silent });
+      } else {
+        this._onTurnReady();
+      }
+    }
+
+    _onTurnReady() {
+      const nyx = global.NyxState;
+      global.NyxMenuAndHUD?.syncAll?.();
+      if (!nyx || !nyx.matchStarted || nyx.gameOver) return;
+      const active = nyx.getActivePlayer();
+      if (!active) return;
+      if (active.type === 'human' && this._canLocalActOnBoard() && !this.stagedPlacement) {
+        this.triggerTurnStartSpawnPulse();
       } else {
         this.triggerNPCIfNeeded();
       }
+    }
+
+    triggerTurnStartSpawnPulse() {
+      const nyx = global.NyxState, tfx = global.NyxTurnFX, fx = global.NyxBoardFX;
+      if (!nyx || !tfx || !nyx.matchStarted || nyx.gameOver || fx?.matchStartAnim || fx?.matchEndAnim) return;
+      if (!this._canLocalActOnBoard() || this.stagedPlacement) return;
+      const active = nyx.getActivePlayer();
+      if (!active || active.type !== 'human') return;
+      const cur = this.placementCursor || { q: 0, r: 0 };
+      tfx.playTurnSpawnPulse(cur.q, cur.r, active.color);
     }
 
     _getCanvasPos(canvas, e) {
@@ -234,6 +267,7 @@
     _canLocalActOnBoard() {
       const net = global.NetworkP2PManager;
       if (global.NetTurnLog?.hasPendingEntries?.() || global.NetTurnLog?.active) return false;
+      if (global.NyxTurnFX?.isBusy?.()) return false;
       if (net?.isConnected?.() && !net.isLocalPlayersTurn?.()) return false;
       return true;
     }
@@ -287,7 +321,9 @@
       if (!tile) { global.AudioSynth?.playCancel?.(); return false; }
 
       this.stagedPlacement = { q: cur.q, r: cur.r, key: tile.key, playerId: active.id, color: active.color, seedPhase: tile.seedPhase, seedTilt: tile.seedTilt };
-      fx?.playPlacementTransition?.(cur.q, cur.r, '#22c55e', '#22c55e');
+      global.NyxTurnFX?.cancelTurnSpawnPulse?.();
+      const spellHex = global.NyxTurnFX?.getSpellColor?.(active.color)?.hex || '#3d6eff';
+      fx?.playPlacementTransition?.(cur.q, cur.r, spellHex, spellHex);
       global.AudioSynth?.playPlace?.();
       global.NyxMenuAndHUD?.syncAll?.();
       return true;
@@ -317,31 +353,95 @@
       return true;
     }
 
+    playAnimatedNpcMove(q, r, actor = null) {
+      const nyx = global.NyxState, rules = global.NyxRules, tfx = global.NyxTurnFX;
+      if (!nyx || !rules || !nyx.matchStarted || nyx.gameOver) return false;
+      const cur = actor || nyx.getActivePlayer();
+      if (!cur || cur.type !== 'npc') return false;
+      const tile = nyx.getTile(q, r);
+      const commitNpc = () => {
+        if (!nyx.matchStarted || nyx.gameOver) return;
+        const res = rules.applyMove(nyx, q, r, { skipUndoRecord: true });
+        if (res?.ok) this.onMoveApplied(res, { fromPlacedSpawn: true });
+        else global.NyxMenuAndHUD?.syncAll?.();
+      };
+      if (tfx && typeof tfx.playPlacedSpawnPulse === 'function') {
+        tfx.playPlacedSpawnPulse(q, r, cur.color, tile?.seedPhase ?? 0.25, tile?.seedTilt ?? 0.15, commitNpc);
+        global.NyxMenuAndHUD?.syncAll?.();
+        return true;
+      }
+      commitNpc();
+      return true;
+    }
+
+    playRemoteTurnMove(entry, onDone = null) {
+      const nyx = global.NyxState, rules = global.NyxRules, tfx = global.NyxTurnFX;
+      const mv = entry?.move;
+      if (!nyx || !rules || !mv) { if (typeof onDone === 'function') onDone(); return false; }
+      if (typeof entry.playerIndex === 'number' && entry.playerIndex >= 0 && entry.playerIndex < nyx.players.length) {
+        nyx.activePlayerIndex = entry.playerIndex;
+      }
+      const actor = nyx.players.find(p => p.id === mv.playerId) || nyx.getActivePlayer();
+      const color = mv.color || actor?.color || 'blue';
+      const tile = nyx.getTile(mv.q, mv.r);
+      if (!tile || !rules.canPlaceAt(nyx, mv.q, mv.r, actor)) {
+        if (typeof onDone === 'function') onDone();
+        return false;
+      }
+      const commitReplay = () => {
+        const res = rules.applyMove(nyx, mv.q, mv.r, { skipUndoRecord: true, fromReplay: true });
+        if (res?.ok) {
+          this.onMoveApplied(res, { fromPlacedSpawn: true, fromReplay: true, onComplete: onDone });
+        } else {
+          global.NyxMenuAndHUD?.syncAll?.();
+          if (typeof onDone === 'function') onDone();
+        }
+      };
+      if (tfx && typeof tfx.playPlacedSpawnPulse === 'function') {
+        tfx.playPlacedSpawnPulse(mv.q, mv.r, color, tile.seedPhase ?? 0.25, tile.seedTilt ?? 0.15, commitReplay);
+        global.NyxMenuAndHUD?.syncAll?.();
+        return true;
+      }
+      commitReplay();
+      return true;
+    }
+
     onMoveApplied(res, opts = {}) {
       if (!res || !res.ok) return;
-      const nyx = global.NyxState, fx = global.NyxBoardFX;
+      const nyx = global.NyxState, fx = global.NyxBoardFX, tfx = global.NyxTurnFX;
+      const spellHex = tfx?.getSpellColor?.(res.playerColor)?.hex || '#3d6eff';
 
-      if (fx) {
-        if (!opts.fromEndTurn) fx.playPlacementTransition(res.q, res.r, '#22c55e', '#22c55e');
-        if (res.capturedInfo?.length > 0) {
-          for (const cap of res.capturedInfo) {
-            const slot = nyx?.getPlayerById?.(cap.owner);
-            fx.addCaptureFX(cap, slot?.hex || '#f87171');
+      if (fx && !opts.fromEndTurn && !opts.fromPlacedSpawn) {
+        fx.playPlacementTransition(res.q, res.r, spellHex, spellHex);
+      }
+      if (!res.pairRays?.length) {
+        if (opts.fromEndTurn) global.AudioSynth?.playConfirm?.();
+        else global.AudioSynth?.playPlace?.();
+      }
+
+      const finishTurnFX = () => {
+        if (nyx?.gameOver) {
+          if (nyx.winner?.reason === 'line') {
+            const winLines = nyx.winner.lines || (nyx.winner.lineKeys?.length >= 2 ? [nyx.winner.lineKeys] : []);
+            tfx?.startArchWinAnim?.(winLines, res.playerColor);
           }
+          if (nyx.winner?.reason === 'draw') global.AudioSynth?.playGameOver?.();
+          else global.AudioSynth?.playReward?.();
+          global.NyxEndMatch?.scheduleVictoryPopup?.();
         }
+        global.NyxMenuAndHUD?.syncAll?.();
+        if (typeof opts.onComplete === 'function') opts.onComplete();
+        if (!opts.fromReplay && nyx && !nyx.gameOver) {
+          this._onTurnReady();
+        }
+      };
+
+      if (tfx && res.pairRays?.length > 0) {
+        global.NyxMenuAndHUD?.syncAll?.();
+        tfx.playCaptureSequence(res.pairRays, res.playerColor, finishTurnFX);
+      } else {
+        finishTurnFX();
       }
-
-      if (res.capturedInfo?.length > 0) global.AudioSynth?.playDetonate?.();
-      else if (opts.fromEndTurn) global.AudioSynth?.playConfirm?.();
-      else global.AudioSynth?.playPlace?.();
-
-      if (nyx?.gameOver) {
-        if (nyx.winner?.reason === 'draw') global.AudioSynth?.playGameOver?.();
-        else global.AudioSynth?.playReward?.();
-      }
-
-      global.NyxMenuAndHUD?.syncAll?.();
-      if (nyx && !nyx.gameOver) this.triggerNPCIfNeeded();
     }
 
     triggerNPCIfNeeded() {
@@ -430,15 +530,20 @@
         }
       }
 
-      if (fx.matchStartAnim) return;
-      const objAlpha = fx.getMatchEndObjectsAlpha ? fx.getMatchEndObjectsAlpha() : 1.0;
+      const objAlpha = fx.matchEndAnim
+        ? fx.getMatchEndObjectsAlpha()
+        : (fx.matchStartAnim ? fx.getMatchStartObjectsAlpha() : 1.0);
       if (objAlpha <= 0.001) return;
 
       // Emerald Starting 2-Ring Flower (Spell-Flower Format: backBgOp=0.40, backBorderOp=0.80)
-      if (!fx.matchEndAnim) fx.renderOpeningFlower(ctx, nyx, math, cState, bz, this.zoom, this.originX, this.originY, this.hexRadius);
+      if (!fx.matchStartAnim && !fx.matchEndAnim) fx.renderOpeningFlower(ctx, nyx, math, cState, bz, this.zoom, this.originX, this.originY, this.hexRadius);
 
-      // Single-Band Placement Ripples
-      if (!fx.matchEndAnim) fx.updateAndRenderRipples(ctx, math, this.originX, this.originY, this.hexRadius, dt);
+      // Floor Ripples (Single-Band Placement + Joint 4-Band Capture Ripples)
+      const tfx = global.NyxTurnFX;
+      if (!fx.matchStartAnim && !fx.matchEndAnim) {
+        fx.updateAndRenderRipples(ctx, math, this.originX, this.originY, this.hexRadius, dt);
+        tfx?.renderJointRipples?.(ctx, math, this.originX, this.originY, this.hexRadius);
+      }
 
       // Settled Placed Polyhedra (0.65x scale + active shrink/bezel fade transition + NetTurnLog diff fade)
       const log = global.NetTurnLog;
@@ -462,6 +567,9 @@
           radius: this.hexRadius * pScale * (anim?.scale ?? 1.0),
           colorName: tile.color, seedPhase: tile.seedPhase, seedTilt: tile.seedTilt, customAlpha: objAlpha * logFade
         });
+      }
+      if (!fx.matchEndAnim) {
+        tfx?.collectAnimatingPieces?.(placedBatch, math, this.originX, this.originY, this.hexRadius, pScale, objAlpha);
       }
       if (log?.active && log.fadeOutItems?.length) {
         const outA = log.getOutAlpha() * objAlpha;
@@ -490,27 +598,40 @@
         });
       }
       if (poly && placedBatch.length > 0) poly.drawBatch(ctx, placedBatch, timeSec);
-      if (fx.matchEndAnim) return;
+      tfx?.renderWinArches?.(ctx, math, nyx, this.originX, this.originY, this.hexRadius, timeSec, objAlpha);
+      if (fx.matchStartAnim || fx.matchEndAnim) return;
 
       // Material-Format 2-Step Placement Ghost (0.90x full-alpha crystal + green/orange bezel + white anchor dot)
       const active = nyx.getActivePlayer();
       if (this._canLocalActOnBoard() && !nyx.gameOver && !this.stagedPlacement && active?.type === 'human' && this.placementCursor && !this._isModalBlocking()) {
-        const cur = this.placementCursor;
-        const { x, y } = math.hexToScreen(cur.q, cur.r, this.originX, this.originY, this.hexRadius);
-        const canPlace = rules.canPlaceAt(nyx, cur.q, cur.r, active);
-        const gCol = canPlace ? '#22c55e' : '#f97316';
-        fx.drawBoardBezelHex(ctx, math, cState, bz, this.zoom, x, y, effR, gCol, gCol, ghostBgOp, ghostBorderOp);
-        if (poly && active.color) {
-          poly.drawComponent(ctx, x, y, this.hexRadius * (cState.unplacedScale ?? 0.90), active.color, timeSec, false, false, 1.0, 0.25, 0.15);
+        const spawnScale = tfx ? tfx.getTurnSpawnScale() : 1.0;
+        if (spawnScale > 0.005) {
+          const cur = this.placementCursor;
+          const { x, y } = math.hexToScreen(cur.q, cur.r, this.originX, this.originY, this.hexRadius);
+          const canPlace = rules.canPlaceAt(nyx, cur.q, cur.r, active);
+          const gCol = canPlace ? '#22c55e' : '#f97316';
+          if (spawnScale < 0.999) {
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.scale(spawnScale, spawnScale);
+            fx.drawBoardBezelHex(ctx, math, cState, bz, this.zoom, 0, 0, effR, gCol, gCol, ghostBgOp, ghostBorderOp);
+            ctx.restore();
+          } else {
+            fx.drawBoardBezelHex(ctx, math, cState, bz, this.zoom, x, y, effR, gCol, gCol, ghostBgOp, ghostBorderOp);
+          }
+          if (poly && active.color) {
+            poly.drawComponent(ctx, x, y, this.hexRadius * (cState.unplacedScale ?? 0.90) * spawnScale, active.color, timeSec, false, false, 1.0, 0.25, 0.15);
+          }
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(x, y, 4 * spawnScale, 0, Math.PI * 2);
+          ctx.fillStyle = '#ffffff';
+          ctx.fill();
+          ctx.restore();
         }
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(x, y, 4, 0, Math.PI * 2);
-        ctx.fillStyle = '#ffffff';
-        ctx.fill();
-        ctx.restore();
       }
 
+      tfx?.renderActivePulses?.(ctx, math, this.originX, this.originY, this.hexRadius, this.placementCursor);
       fx.renderCaptureAndWinFX(ctx, math, nyx, this.originX, this.originY, this.hexRadius, dt, timeSec);
     }
   }

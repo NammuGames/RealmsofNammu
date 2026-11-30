@@ -113,8 +113,9 @@
       const btnReturn = deck.leftButtonNodes[0];
       const uText = btnReturn.getTrait('text');
       if (uText) {
-        uText.title = 'Return';
-        uText.hotkey = (uText.title === 'Return') ? 'ESC' : '';
+        const isMenuConfirmModal = !!(global.TurnConfirmPopup?.isOpen?.() && global.TurnConfirmPopup?.isMenuModal?.());
+        uText.title = isMenuConfirmModal ? 'Cancel' : 'Return';
+        uText.hotkey = 'ESC';
         uText.isRightSidebar = false;
         uText.subtitle = '';
         uText.badge = '';

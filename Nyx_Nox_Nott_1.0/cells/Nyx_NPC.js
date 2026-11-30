@@ -192,11 +192,16 @@
       const expectedPlayerId = actor.id;
       this._timerId = setTimeout(() => {
         this._timerId = null;
-        if (!state.matchStarted || state.gameOver) return;
+        if (!state.matchStarted || state.gameOver || global.NyxTurnFX?.isBusy?.()) return;
         const cur = state.getActivePlayer();
         if (!cur || cur.id !== expectedPlayerId || state.turnNumber !== expectedTurn) return;
         const chosen = this.chooseMove(state, cur);
         if (!chosen) return;
+        const ren = global.NyxRenderer;
+        if (ren && typeof ren.playAnimatedNpcMove === 'function') {
+          ren.playAnimatedNpcMove(chosen.q, chosen.r, cur);
+          return;
+        }
         const res = global.NyxRules?.applyMove?.(state, chosen.q, chosen.r, { skipUndoRecord: true });
         if (res?.ok && typeof onMoveApplied === 'function') {
           onMoveApplied(res);

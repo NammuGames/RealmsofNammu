@@ -20,16 +20,21 @@
 
     const self = this;
     const cfg = this.config;
-    const isMenuPopup = !!this.options?.title;
+    const isMenuSubPods = !!this.options?.title;
+    const isPromptModal = !!this.options?.promptText && !isMenuSubPods;
+    const isCenteredModal = isMenuSubPods || isPromptModal;
     const frameColor = this.options?.frameColor || '#10f000';
     const burnRed = '#ff3333';
 
-    // Pop-Up Frame: Exactly mirrors Rename pop-up (733x380 at {0,0}) for Delete, or End-Turn geometry
-    const framePos = isMenuPopup ? { x: 0, y: 0 } : { x: cfg.frameX, y: cfg.frameY };
-    const frameW = isMenuPopup ? 733 : cfg.frameW;
-    const frameH = isMenuPopup ? 380 : cfg.frameH;
-    const frameApex = isMenuPopup ? 116 : cfg.frameApex;
-    const fHighlightColor = isMenuPopup ? (this.options?.frameColor || burnRed) : frameColor;
+    // Pop-Up Frame: Rename geometry (733x380) for Delete sub-pods, standard 690x200 for Return to Hub, or End-Turn geometry
+    const framePos = isCenteredModal ? { x: 0, y: 0 } : { x: cfg.frameX, y: cfg.frameY };
+    const frameW = isMenuSubPods ? 733 : (isPromptModal ? 690 : cfg.frameW);
+    const frameH = isMenuSubPods ? 380 : (isPromptModal ? 200 : cfg.frameH);
+    const frameApex = isMenuSubPods ? 116 : (isPromptModal ? 60 : cfg.frameApex);
+    const fHighlightColor = isCenteredModal ? (this.options?.frameColor || burnRed) : frameColor;
+    const outerHL = this.options?.isDouble
+      ? { enabled: true, color: fHighlightColor, sharpEdgeColor: fHighlightColor, spread: 8, intensity: 0.75, steps: 3 }
+      : { enabled: false };
 
     const frame = new HexNode({
       id: 'turn-confirm-frame', position: framePos,
@@ -37,18 +42,18 @@
       style: {
         bgColor: 'rgba(5, 10, 20, 0.96)', bgOpacity: 0.96,
         innerHighlight: { enabled: true, color: fHighlightColor, sharpEdgeColor: fHighlightColor, spread: 8, intensity: 0.80, steps: 3 },
-        outerHighlight: { enabled: false }
+        outerHighlight: outerHL
       }
     });
     frame.isCustomSized = true;
-    frame.offsetX = isMenuPopup ? 0 : cfg.frameX;
-    frame.offsetY = isMenuPopup ? 0 : cfg.frameY;
+    frame.offsetX = isCenteredModal ? 0 : cfg.frameX;
+    frame.offsetY = isCenteredModal ? 0 : cfg.frameY;
     frame.addTrait(new traits.ButtonTrait({
       hoverGlowColor: fHighlightColor,
       onClick: () => self.confirm()
     }));
 
-    if (isMenuPopup) {
+    if (isMenuSubPods) {
       // Game Menu Delete confirmation: exact same sub-pod dimensions & positions as Rename pop-up
       const rCfg = global.GameSettingsRenamePopup?.config || {
         height: 100, apex: 32, rowY: 13, ySpacing: 64, topW: 740, bottomW: 180, textSize: 44, textY: 3
@@ -91,22 +96,26 @@
       frame.addChild(makeDeletePod('delete-sub-top', rowY - ySpacing, topW, this.options?.topText || 'Are You Sure?'));
       frame.addChild(makeDeletePod('delete-sub-btm', rowY + ySpacing, bottomW, this.options?.bottomText || 'Delete'));
     } else {
-      // End Turn Modal: Dynamic text prompt or 2 sub-pods
+      // End Turn Modal or Standard Menu Prompt Modal: Dynamic text prompt or 2 sub-pods
       const m = this.getTurnSummaryMetrics(global.GameState);
       const isUnplaced = !global.GameState?.placedThisTurn;
       const isZeroBonus = (m.destroyedPts === 0 && m.overflowPts === 0);
 
-      if (isUnplaced || isZeroBonus) {
-        const promptText = isUnplaced ? 'Scatter Unplaced Material' : 'Confirm End Turn?';
+      if (isPromptModal || isUnplaced || isZeroBonus) {
+        const promptText = isPromptModal
+          ? this.options.promptText
+          : (isUnplaced ? 'Scatter Unplaced Material' : 'Confirm End Turn?');
+        const promptSize = isPromptModal ? 48 : cfg.msgTextSize;
+        const promptY = isPromptModal ? 4 : cfg.msgTextY;
         frame.addTrait({
           name: 'turn-confirm-prompt',
           render(ctx) {
             ctx.save();
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.font = `400 ${cfg.msgTextSize}px ${fontSciFae}`;
+            ctx.font = `400 ${promptSize}px ${fontSciFae}`;
             ctx.fillStyle = '#ffffff';
-            ctx.fillText(promptText, 0, cfg.msgTextY);
+            ctx.fillText(promptText, 0, promptY);
             ctx.restore();
           }
         });

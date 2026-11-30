@@ -33,7 +33,7 @@
     const inSigil = !!g.inSigilStage;
     const isWeavingMat = !isPlaced && (g.activeMaterialMod === 'weave' || global.SpellWeave?.inWeaveMode);
     let isWeaveReadyToConfirm = false;
-    const isTurnPopupOpen = !!(global.TurnConfirmPopup?.isOpen?.());
+    const isTurnPopupOpen = !!(global.TurnConfirmPopup?.isOpen?.() && !global.TurnConfirmPopup?.isMenuModal?.());
     let isOrangeConfirm = false;
 
     if (isTurnPopupOpen) {

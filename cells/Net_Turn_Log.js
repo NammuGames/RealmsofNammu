@@ -248,6 +248,20 @@
       return entry;
     }
 
+    recordNyxMove(move, playerIndex = 0, round = 1, nextPlayerIndex = 0, nextRound = 1) {
+      if (!move) return null;
+      this.gameId = 'nyx_nox_nott';
+      const seq = this.nextSeq++;
+      const entry = {
+        seq, gameId: 'nyx_nox_nott', playerIndex, round, nextPlayerIndex, nextRound,
+        move: deepClone(move)
+      };
+      this.hostLog.push(entry);
+      if (this.hostLog.length > 240) this.hostLog.shift();
+      this.lastViewedSeq = Math.max(this.lastViewedSeq, seq);
+      return entry;
+    }
+
     appendHostEntry(entry) {
       if (!entry || typeof entry.seq !== 'number') return;
       if (!this.hostLog.some(e => e.seq === entry.seq)) {
@@ -362,10 +376,47 @@
       global.AudioSynth?.playConfirm?.();
     }
 
+    _beginNyxMoveReplay(next) {
+      this.active = true;
+      this._showingSnapshot = false;
+      this.stage = 'NYX_MOVE';
+      this.entry = next;
+      this.fadeInKeys.clear();
+      this.fadeOutItems = [];
+      const ren = global.NyxRenderer;
+      if (ren && typeof ren.playRemoteTurnMove === 'function') {
+        ren.playRemoteTurnMove(next, () => this._onNyxMoveReplayDone(next));
+        global.NyxMenuAndHUD?.syncAll?.();
+        return true;
+      }
+      this._onNyxMoveReplayDone(next);
+      return true;
+    }
+
+    _onNyxMoveReplayDone(doneEntry) {
+      if (this.entry !== doneEntry) return;
+      this.lastViewedSeq = Math.max(this.lastViewedSeq, doneEntry?.seq || 0);
+      this.active = false;
+      this.stage = 'IDLE';
+      this.entry = null;
+      if (!this.hasPendingEntries()) {
+        this._finishCaughtUp();
+      } else {
+        global.NetworkP2PManager?.getActiveGameAdapter?.()?.refreshUI?.();
+      }
+    }
+
     advanceOrSkip() {
+      if (this.active && this.stage === 'NYX_MOVE') {
+        global.NyxTurnFX?.fastForwardTurnFX?.();
+        return true;
+      }
       if (!this.active) {
         const next = this.shiftNextEntry();
         if (!next) { this._finishCaughtUp(); return false; }
+        if (next.gameId === 'nyx_nox_nott' && next.move) {
+          return this._beginNyxMoveReplay(next);
+        }
         this.entry = next;
         const cur = this.captureSnapshot('VIEW', next.gameId);
         const first = next.preEnd || next.postEnd;

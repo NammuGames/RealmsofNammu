@@ -290,17 +290,18 @@
     }
 
     /**
-     * Renders transparent double counter-rotating bezel hex back-tiles (bottom then top).
+     * Renders transparent double counter-rotating bezel hex back-tiles (bottom then top),
+     * with outerColor (primary) on both outer borders and innerColor (secondary) on both inner borders.
      * Odd tokens (0-based even idx): top CCW (-), bottom CW (+). Even tokens: top CW (+), bottom CCW (-).
      */
-    drawDoubleTokenBackTiles(drawBezelHex, x, y, radius, topColor, bottomColor, borderOp = 1.0, spawnTimeMs = 0, tokenIdx = 0, nowMs = null) {
+    drawDoubleTokenBackTiles(drawBezelHex, x, y, radius, outerColor, innerColor = outerColor, borderOp = 1.0, spawnTimeMs = 0, tokenIdx = 0, nowMs = null) {
       if (typeof drawBezelHex !== 'function' || radius <= 0.001) return;
       const now = nowMs ?? (typeof performance !== 'undefined' ? performance.now() : Date.now());
       const h1Sec = global.H_TIMING?.BEAT_SEC ?? (Math.pow(12, 8) / 1420405751.768);
       const ang = Math.max(0, (now - (spawnTimeMs || now)) * 0.001) * ((24 * Math.PI / 180) / h1Sec);
       const topDir = (tokenIdx % 2 === 0) ? -1 : 1;
-      drawBezelHex(x, y, radius, bottomColor, bottomColor, 0, borderOp, bottomColor, -topDir * ang);
-      drawBezelHex(x, y, radius, topColor, topColor, 0, borderOp, topColor, topDir * ang);
+      drawBezelHex(x, y, radius, innerColor, innerColor, 0, borderOp, outerColor, -topDir * ang);
+      drawBezelHex(x, y, radius, innerColor, innerColor, 0, borderOp, outerColor, topDir * ang);
     }
 
     /**

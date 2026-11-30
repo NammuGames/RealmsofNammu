@@ -17,7 +17,7 @@
   };
   const MAX_SAVES = 48;
   const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-  const VALID_MATCH_TYPES = new Set(['Draft', 'Local', 'Host', 'Guest']);
+  const VALID_MATCH_TYPES = new Set(['Draft', 'Local', 'Host', 'Guest', 'Done']);
 
   function safeParse(raw, fallback) {
     try { return raw ? JSON.parse(raw) : fallback; } catch { return fallback; }

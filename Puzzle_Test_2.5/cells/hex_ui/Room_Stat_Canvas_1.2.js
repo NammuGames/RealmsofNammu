@@ -55,6 +55,7 @@
       this._selectedIdx = idx;
       if (seats[idx]?.active === false) this._pickedUp = false;
     }
+    this._ensureSelVisible = true;
     global.AudioSynth?.playClick?.();
     this.refreshIfOpen();
   };
@@ -79,6 +80,7 @@
     if (action === 'select_place') {
       if (!isHost || !seat || seat.active === false) { global.AudioSynth?.playCancel?.(); return; }
       this._pickedUp = !this._pickedUp;
+      this._ensureSelVisible = true;
       global.AudioSynth?.playClick?.();
       this.refreshIfOpen();
       return;
@@ -95,6 +97,7 @@
           const lastAct = updated.reduce((acc, s, i) => (s && s.active !== false ? i : acc), 0);
           this._selectedIdx = lastAct;
         }
+        this._ensureSelVisible = true;
         global.AudioSynth?.playClick?.();
       }
       this.refreshIfOpen();
@@ -133,6 +136,7 @@
       } else {
         this._selectedIdx = next;
       }
+      this._ensureSelVisible = true;
       global.AudioSynth?.playClick?.();
       this.refreshIfOpen();
       return;
@@ -248,11 +252,11 @@
       canArrows, canCycle, canConfirm,
       leftGhosts: [false, !canArrows, !canArrows, !canCycle, !canCycle, false],
       rightBtns: [
-        { text: 'Shape', ghost: !canEdit || gid !== 'polyeris', active: (this._editMode === 'shape') },
-        { text: 'Color', ghost: !canEdit || gid === 'puzzle', active: (this._editMode === 'color') },
-        { text: 'Level', ghost: !canEdit || gid === 'puzzle', active: (this._editMode === 'level') },
+        { text: 'Shape', ghost: !canEdit || gid !== 'polyeris', active: (gid === 'polyeris' && canEdit && this._editMode === 'shape') },
+        { text: 'Color', ghost: !canEdit || gid === 'puzzle', active: (gid !== 'puzzle' && canEdit && this._editMode === 'color') },
+        { text: 'Level', ghost: !canEdit || gid === 'puzzle', active: (gid !== 'puzzle' && canEdit && this._editMode === 'level') },
         { text: isAct ? 'Remove' : 'Activate', ghost: !canToggleAct, active: false },
-        { text: this._pickedUp ? 'Place' : 'Select', ghost: !canReorder, active: this._pickedUp },
+        { text: this._pickedUp ? 'Place' : 'Select', ghost: !canReorder, active: !!(canReorder && this._pickedUp) },
         { text: isReentry ? 'Confirm' : (isHost ? 'Confirm' : (net?.roomLocked ? 'Locked' : 'Waiting')), ghost: !canConfirm, active: canConfirm }
       ]
     };
@@ -284,13 +288,13 @@
       const t = b.getTrait('text');
       if (t) {
         const hk = (i === 5 && !rb.ghost) ? 'ENT' : ((i === 4 && !rb.ghost) ? 'SPC' : '');
-        t.title = (i < 5 && rb.ghost) ? '' : rb.text;
+        t.title = (i < 3 && rb.ghost) ? '' : rb.text;
         t.hotkey = hk;
-        t.subtitle = ''; t.badge = hk; t.isSidebarButton = true; t.isRightSidebar = true;
+        t.subtitle = ''; t.badge = ''; t.isSidebarButton = true; t.isRightSidebar = true;
         t.titleColor = rb.ghost ? '#64748b' : (rb.active ? '#ff9214' : (i === 5 ? '#4ade80' : '#38bdf8'));
       }
       b.setGhost(!!rb.ghost);
-      b.setHighlight(!!rb.active);
+      b.setHighlight(!rb.ghost && !!rb.active);
     });
   };
 

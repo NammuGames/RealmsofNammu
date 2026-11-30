@@ -448,6 +448,7 @@
           self._armedMatchId = keepId;
           mc?.setSelectedMatchId?.(keepId, 'nyx_nox_nott');
           global.NyxNPC?.cancelScheduledTurn?.();
+          global.NyxEndMatch?.resetAll?.();
           global.NyxRenderer?.clearTransientFX?.();
           self.closeSetupMenu();
           const finishLeave = () => { nyx.clearToMenu?.(); self.openSetupMenu(); };

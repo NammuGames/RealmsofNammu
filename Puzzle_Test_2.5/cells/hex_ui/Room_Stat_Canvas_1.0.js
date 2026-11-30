@@ -119,6 +119,7 @@
       this._selectedIdx = 0;
       this._pickedUp = false;
       this._editMode = 'color';
+      this._ensureSelVisible = true;
       if (this.mode === 'lobby' && net?.role === 'host' && net.roomLocked && !net._isMatchActive?.()) {
         net.setRoomLocked?.(false);
       }

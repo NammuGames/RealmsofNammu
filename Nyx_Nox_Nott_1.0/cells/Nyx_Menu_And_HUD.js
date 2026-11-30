@@ -334,6 +334,11 @@
         global.RoomStatCanvas.onArrow?.(dir);
         return;
       }
+      if (global.NyxEndMatch?.isStatOpen?.()) {
+        global.NyxEndMatch.handleStatArrow?.(dir);
+        return;
+      }
+      if (global.NyxEndMatch?.isPopupOpen?.() || global.NyxEndMatch?.isEndingMatch) return;
       if (this.active && !this._hubConfirmOpen && !this._textPopup && this.getCurrentPageTitle() === 'Local Players') {
         this.onLocalPlayerArrow?.(dir);
         return;
@@ -350,6 +355,9 @@
       if (this._textPopup) { this.cancelTextPopup?.(); return; }
       if (this._hubConfirmOpen) { this.closeReturnToHubPopup?.(); return; }
       if (global.RoomStatCanvas?.isOpen?.()) { global.RoomStatCanvas.onReturnPressed?.(); return; }
+      if (global.NyxEndMatch?.isStatOpen?.()) { global.NyxEndMatch.exitStatToGameMenu?.(); return; }
+      if (global.NyxEndMatch?.isPopupOpen?.()) { global.NyxEndMatch.closeVictoryPopup?.(); return; }
+      if (global.NyxEndMatch?.isEndingMatch) return;
       if (!this.active) {
         if (global.NyxRenderer?.cancelStagedPlacement?.()) return;
         this.handleUndo();
@@ -370,9 +378,15 @@
       if (this._textPopup) { this.confirmTextPopup?.(); return; }
       if (this._hubConfirmOpen) { global.HubGameLoader?.unloadCurrentGame?.(); return; }
       if (global.RoomStatCanvas?.isOpen?.()) { global.RoomStatCanvas.onConfirmPressed?.(); return; }
+      if (global.NyxEndMatch?.isStatOpen?.()) { global.NyxEndMatch.exitStatToGameMenu?.(); return; }
+      if (global.NyxEndMatch?.isEndingMatch) return;
       if (!this.active) {
         if (global.NetTurnLog?.hasPendingEntries?.() || global.NetTurnLog?.active) {
           global.NetTurnLog.advanceOrSkip();
+          return;
+        }
+        if (global.NyxState?.gameOver && !global.NyxTurnFX?.isBusy?.()) {
+          global.NyxEndMatch?.triggerEndMatch?.();
           return;
         }
         global.NyxRenderer?.commitEndTurn?.();
@@ -456,13 +470,13 @@
           }), () => this.onLocalPlayerButton?.('select_place')),
           mk('nyx-rp-ok', 'ENT', true, () => ({ text: 'Confirm', size: 28 }), () => this.handleSidebarConfirm())
         ];
-      } else if (mode === 'menu') {
+      } else if (mode === 'menu' || mode === 'stat_canvas') {
         this.rightButtons = [
           mkGhost('nyx-rg-0'), mkGhost('nyx-rg-1'), mkGhost('nyx-rg-2'), mkGhost('nyx-rg-3'), mkGhost('nyx-rg-4'),
           mk('nyx-r-ok', 'ENT', true, () => ({ text: 'Confirm', size: 28 }), () => this.handleSidebarConfirm())
         ];
       } else {
-        // In-Match Right Sidebar: Turn, P# Cap (cycle), Capture (win req), Align (win req), Place, End Turn
+        // In-Match Right Sidebar: Turn, P# Cap (cycle), Capture (win req), Align (win req), Place, End Turn / End Match
         this.rightButtons = [
           mk('nyx-r-turn', '', true, () => {
             const p = global.NyxState?.getActivePlayer?.();
@@ -491,6 +505,9 @@
             if (log?.hasPendingEntries?.() || log?.active) {
               return { tuneKey: 'end', text: 'Next', borderColor: '#ff9214', isDouble: true };
             }
+            if (global.NyxState?.gameOver && !global.NyxTurnFX?.isBusy?.()) {
+              return { tuneKey: 'end', lines: ['End', 'Match'], isDouble: true };
+            }
             const ready = !!global.NyxRenderer?.stagedPlacement;
             return { tuneKey: 'end', lines: ['End', 'Turn'], isDouble: ready };
           }, () => this.handleSidebarConfirm())
@@ -510,15 +527,16 @@
 
     handleUndo() {
       const nyx = global.NyxState;
-      if (!nyx || !nyx.undoStack?.length) { global.AudioSynth?.playCancel?.(); return; }
+      if (!nyx || !nyx.undoStack?.length || global.NyxTurnFX?.isBusy?.()) { global.AudioSynth?.playCancel?.(); return; }
       global.NyxNPC?.cancelScheduledTurn?.();
-      if (nyx.undoLastTurn()) { global.NyxRenderer?.clearTransientFX?.(); global.AudioSynth?.playClick?.(); this.syncAll(); global.NyxRenderer?.triggerNPCIfNeeded?.(); }
+      if (nyx.undoLastTurn()) { global.NyxRenderer?.clearTransientFX?.(); global.AudioSynth?.playClick?.(); this.syncAll(); global.NyxRenderer?._onTurnReady?.(); }
     }
 
     syncAll() {
       if (!this.engine) return;
       const inRoom = !!global.RoomStatCanvas?.isOpen?.();
-      const wantMode = inRoom ? 'room' : (this.active ? (this.getCurrentPageTitle() === 'Local Players' && !this._hubConfirmOpen && !this._textPopup ? 'local_players' : 'menu') : 'match');
+      const inStat = !!global.NyxEndMatch?.isStatOpen?.();
+      const wantMode = inRoom ? 'room' : (inStat ? 'stat_canvas' : (this.active ? (this.getCurrentPageTitle() === 'Local Players' && !this._hubConfirmOpen && !this._textPopup ? 'local_players' : 'menu') : 'match'));
       if (this._sidebarMode !== wantMode) this._rebuildSidebarsForMode(wantMode);
       const nyx = global.NyxState;
 
@@ -528,6 +546,15 @@
           st.leftGhosts.forEach((g, i) => { if (this.leftButtons[i]) this.leftButtons[i].ghost = !!g; });
           st.rightBtns.forEach((rb, i) => { if (this.rightButtons[i]) this.rightButtons[i].ghost = !!rb.ghost; });
         }
+      } else if (wantMode === 'stat_canvas') {
+        const canScroll = (global.NyxEndMatch?.statListTrait?.getMaxScroll?.() || 0) > 0;
+        if (this.leftButtons[0]) this.leftButtons[0].ghost = false;
+        if (this.leftButtons[1]) this.leftButtons[1].ghost = !canScroll;
+        if (this.leftButtons[2]) this.leftButtons[2].ghost = !canScroll;
+        if (this.leftButtons[3]) this.leftButtons[3].ghost = true;
+        if (this.leftButtons[4]) this.leftButtons[4].ghost = true;
+        if (this.leftButtons[5]) this.leftButtons[5].ghost = true;
+        if (this.rightButtons[5]) this.rightButtons[5].ghost = false;
       } else if (wantMode === 'local_players' && nyx) {
         const ro = !!this.isMatchReadOnly?.();
         const slot = nyx.roster[this._localPlayersSelectedIdx];
@@ -553,21 +580,25 @@
         if (this.leftButtons[4]) this.leftButtons[4].ghost = true;
         if (this.leftButtons[5]) this.leftButtons[5].ghost = true;
       } else if (wantMode === 'match') {
-        const ren = global.NyxRenderer, rules = global.NyxRules, fx = global.NyxBoardFX;
+        const ren = global.NyxRenderer, rules = global.NyxRules, fx = global.NyxBoardFX, em = global.NyxEndMatch;
         const net = global.NetworkP2PManager, log = global.NetTurnLog;
         const hasLogNext = !!(log?.hasPendingEntries?.() || log?.active);
+        const fxBusy = !!global.NyxTurnFX?.isBusy?.();
+        const isPopupOpen = !!em?.isPopupOpen?.();
+        const isEnding = !!(em?.isEndingMatch || fx?.matchEndAnim);
         const isSpec = !!(net?.isConnected?.() && !net.isLocalPlayersTurn?.());
         const active = nyx?.getActivePlayer?.();
         const hasStaged = !!ren?.stagedPlacement;
-        const isHuman = !hasLogNext && !isSpec && !!(nyx?.matchStarted && !nyx?.gameOver && active?.type === 'human' && !fx?.matchStartAnim && !fx?.matchEndAnim);
+        const isHuman = !hasLogNext && !fxBusy && !isEnding && !isPopupOpen && !isSpec && !!(nyx?.matchStarted && !nyx?.gameOver && active?.type === 'human' && !fx?.matchStartAnim);
         const canMove = isHuman && !hasStaged;
         const cur = ren?.placementCursor || { q: 0, r: 0 };
         const canPlace = canMove && !!(rules?.canPlaceAt?.(nyx, cur.q, cur.r, active));
-        const canEnd = hasLogNext || (isHuman && hasStaged);
+        const canEndMatch = !hasLogNext && !fxBusy && !isEnding && !!(nyx?.matchStarted && nyx?.gameOver && !fx?.matchStartAnim);
+        const canEnd = hasLogNext || canEndMatch || (isHuman && hasStaged);
 
-        if (this.leftButtons[0]) this.leftButtons[0].ghost = hasLogNext || isSpec || !(hasStaged || (nyx?.matchStarted && nyx?.undoStack?.length > 0 && !nyx?.gameOver));
+        if (this.leftButtons[0]) this.leftButtons[0].ghost = !isPopupOpen && (hasLogNext || fxBusy || isEnding || isSpec || !(hasStaged || (nyx?.matchStarted && nyx?.undoStack?.length > 0 && !nyx?.gameOver)));
         for (let i = 1; i <= 4; i++) if (this.leftButtons[i]) this.leftButtons[i].ghost = !canMove;
-        if (this.leftButtons[5]) this.leftButtons[5].ghost = false;
+        if (this.leftButtons[5]) this.leftButtons[5].ghost = isPopupOpen || isEnding;
 
         if (this.rightButtons[4]) this.rightButtons[4].ghost = !canPlace;
         if (this.rightButtons[5]) this.rightButtons[5].ghost = !canEnd;
@@ -598,7 +629,12 @@
           if (dirs[k]) { e.preventDefault(); this.handleNavArrow(dirs[k]); }
           return;
         }
-        if (k === 'm') { if (this.active && global.NyxState?.matchStarted) this.closeSetupMenu(); else if (!this.active) this.openInGamePause(); return; }
+        if (k === 'm') {
+          if (global.NyxEndMatch?.isStatOpen?.() || global.NyxEndMatch?.isPopupOpen?.() || global.NyxEndMatch?.isEndingMatch) return;
+          if (this.active && global.NyxState?.matchStarted) this.closeSetupMenu();
+          else if (!this.active) this.openInGamePause();
+          return;
+        }
         if (dirs[k]) { e.preventDefault(); this.handleNavArrow(dirs[k]); return; }
         if (this.active) return;
         if (k === 'z') this.handleUndo();

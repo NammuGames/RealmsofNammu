@@ -303,7 +303,7 @@
     visibleList.forEach((m, idx) => {
       const mName = m.matchName || m.name || `Match ${idx + 1}`;
       const isArmed = (m.id === self._armedMatchId);
-      let col = '#3d6eff';
+      let col = (m.matchType === 'Done') ? '#953ffd' : '#3d6eff';
       let isDouble = false;
       if (isDelete) col = '#ff3333';
       else if (isCopy) col = '#fff700';
@@ -625,14 +625,16 @@
 
   // ── 5. MATCH NAMING GATE, SAVE / PROMOTE & RESUME LIFECYCLE ───────────────
   Proto._buildNyxSavePayload = function(overrideType = null) {
-    const nyx = global.NyxState, net = global.NetworkP2PManager;
+    const nyx = global.NyxState, net = global.NetworkP2PManager, mc = global.MemoryCardManager;
     if (!nyx) return null;
     const curPreset = nyx.getActivePreset?.();
-    const mType = overrideType || (net?.role === 'host' ? 'Host' : (net?.role === 'guest' ? 'Guest' : 'Local'));
+    const activeId = mc?.getActiveMatchId?.('nyx_nox_nott');
+    const existing = activeId ? mc?.getSaveById?.(activeId, 'nyx_nox_nott') : null;
+    const mType = overrideType || (existing?.matchType === 'Done' ? 'Done' : (net?.role === 'host' ? 'Host' : (net?.role === 'guest' ? 'Guest' : 'Local')));
     return {
       matchName: nyx.matchName || 'Nyx Match',
       matchType: mType,
-      roomCode: (net?.isConnected?.() || net?.role === 'host') ? (net.roomCode || '') : '',
+      roomCode: (mType !== 'Done' && (net?.isConnected?.() || net?.role === 'host')) ? (net.roomCode || '') : '',
       playerCount: nyx.players?.length || nyx.getActiveRoster().length,
       presetName: curPreset?.name || 'Classic',
       presetId: curPreset?.id || null,
@@ -668,9 +670,15 @@
     if (!wasStarted) {
       global.NyxRenderer?.startMatch?.(nyx.boardRadius || 6);
     } else {
-      global.NyxRenderer?.clearTransientFX?.();
+      global.NyxRenderer?.clearTransientFX?.({ keepRipplesAndArches: true });
       if (prevRadius !== nyx.boardRadius) global.NyxBoardFX?.invalidateBackground?.();
-      global.NyxRenderer?.triggerNPCIfNeeded?.();
+      if (nyx.gameOver && nyx.winner?.reason === 'line') {
+        const winLines = nyx.winner.lines || (nyx.winner.lineKeys?.length >= 2 ? [nyx.winner.lineKeys] : []);
+        const winPlayer = nyx.getPlayerById?.(nyx.winner.playerId);
+        global.NyxTurnFX?.ensureWinArch?.(winLines, winPlayer?.color || 'blue');
+      } else if (!global.NetTurnLog?.hasPendingEntries?.() && !global.NetTurnLog?.active) {
+        global.NyxRenderer?._onTurnReady?.();
+      }
     }
     this.syncAll();
     return true;
@@ -688,16 +696,17 @@
     return true;
   };
 
-  Proto.saveActiveNyxMatch = function() {
+  Proto.saveActiveNyxMatch = function(overrideType = null) {
     const nyx = global.NyxState, mc = global.MemoryCardManager;
     if (!nyx?.matchStarted || !mc?.saveGameMatch) return null;
-    return mc.saveGameMatch('nyx_nox_nott', this._buildNyxSavePayload());
+    return mc.saveGameMatch('nyx_nox_nott', this._buildNyxSavePayload(overrideType));
   };
 
   Proto._resumeSavedMatch = function(save) {
     const nyx = global.NyxState, mc = global.MemoryCardManager, net = global.NetworkP2PManager;
     if (!nyx || !save?.snapshot || !nyx.importMatchSnapshot?.(save.snapshot)) return false;
     global.NyxNPC?.cancelScheduledTurn?.();
+    global.NyxEndMatch?.resetAll?.();
     if (save.turnLog && global.NetTurnLog) global.NetTurnLog.importState(save.turnLog);
     else global.NetTurnLog?.reset?.(save.id, 'nyx_nox_nott');
     mc?.setActiveMatchId?.(save.id, 'nyx_nox_nott');
@@ -769,6 +778,7 @@
     const nyx = global.NyxState, mc = global.MemoryCardManager, net = global.NetworkP2PManager;
     if (!nyx) return;
     global.NyxNPC?.cancelScheduledTurn?.();
+    global.NyxEndMatch?.resetAll?.();
 
     nyx.matchName = String(resolvedMatchName || '').trim() || 'Nyx Match';
     nyx.config.pendingMatchName = '';

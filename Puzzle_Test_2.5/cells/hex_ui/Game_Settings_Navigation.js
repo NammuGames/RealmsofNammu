@@ -155,6 +155,22 @@
       }
     }
     if (global.TurnConfirmPopup?.isOpen?.() || global.TurnConfirmPopup?.frameNode?.animating) {
+      const HexNode = global.HexNode, traits = global.HexTraits;
+      if (HexNode && traits) {
+        const scrim = new HexNode({
+          id: 'turn-confirm-scrim',
+          position: { x: 0, y: 0 },
+          wBase: 960, hBase: 800, apex: 220, orientation: 'flat',
+          style: { bgColor: '#000000', bgOpacity: 0.65, innerHighlight: { enabled: false }, outerHighlight: { enabled: false } }
+        });
+        scrim.isCustomSized = true;
+        scrim.addTrait(new traits.ButtonTrait({
+          onClick: () => {
+            if (!global.TurnConfirmPopup?.frameNode?.animating) global.TurnConfirmPopup?.close?.();
+          }
+        }));
+        this.containerNode.addChild(scrim);
+      }
       const cNode = global.TurnConfirmPopup.buildNode();
       if (cNode) {
         const idx = this.containerNode.children.indexOf(cNode);

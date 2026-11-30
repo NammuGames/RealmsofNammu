@@ -439,8 +439,8 @@
       { text: '', ghost: true },
       { text: '', ghost: true },
       { text: '', ghost: true },
-      { text: canToggle ? (isAct ? 'Remove' : 'Activate') : '', ghost: !canToggle },
-      { text: canOrder ? (picked ? 'Place' : 'Select') : '', ghost: !canOrder, active: picked, hk: canOrder ? 'SPC' : '' },
+      { text: isAct ? 'Remove' : 'Activate', ghost: !canToggle },
+      { text: picked ? 'Place' : 'Select', ghost: !canOrder, active: picked, hk: canOrder ? 'SPC' : '' },
       { text: 'Confirm', ghost: false, active: false, hk: 'ENT' }
     ];
     rSpecs.forEach((sp, i) => {
@@ -450,12 +450,12 @@
       if (t) {
         t.title = sp.text;
         t.hotkey = sp.hk || '';
-        t.badge = sp.hk || '';
+        t.badge = '';
         t.subtitle = ''; t.isSidebarButton = true; t.isRightSidebar = true;
         t.titleColor = sp.ghost ? '#64748b' : (sp.active ? '#ff9214' : (i === 5 ? '#4ade80' : '#38bdf8'));
       }
       b.setGhost(!!sp.ghost);
-      b.setHighlight(!!sp.active);
+      b.setHighlight(!sp.ghost && !!sp.active);
     });
   };
 

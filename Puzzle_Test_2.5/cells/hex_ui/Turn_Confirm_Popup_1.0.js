@@ -39,6 +39,10 @@
       return this.active || !!(this.frameNode && this.frameNode.animating);
     }
 
+    isMenuModal() {
+      return !!(this.options?.isMenuModal || this.options?.title || this.options?.promptText || global.GameSettingsCanvas?.isOpen?.());
+    }
+
     open(onConfirm = null, options = {}, origin = 'self') {
       if (this.isOpen()) return;
       this.active = true;
@@ -75,6 +79,8 @@
           global.HexUIEngine.setStudioOverlay(null);
         }
         if (global.GameSettingsCanvas?.isOpen?.()) {
+          this.frameNode = null;
+          this.containerNode = null;
           global.GameSettingsCanvas.buildScene();
         }
         global.UIDeckSync?.syncMaterialsTrayWithGameState?.();
@@ -102,10 +108,11 @@
       this.unbindKeyboard();
       this.keyHandler = (e) => {
         if (!this.active) return;
+        const menuModal = this.isMenuModal();
         if (e.code === 'Space' || e.key === ' ') {
           e.preventDefault();
           e.stopPropagation();
-          this.confirm();
+          if (!menuModal) this.confirm();
         } else if (e.key === 'Escape') {
           e.preventDefault();
           e.stopPropagation();
@@ -113,6 +120,7 @@
         } else if (e.key === 'Enter') {
           e.preventDefault();
           e.stopPropagation();
+          if (menuModal) this.confirm();
         }
       };
       window.addEventListener('keydown', this.keyHandler, true);

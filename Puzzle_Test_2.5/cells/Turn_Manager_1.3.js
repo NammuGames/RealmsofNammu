@@ -88,18 +88,6 @@
       this.startPlayerTurn();
     };
 
-    const isMultiplayer = (state.players?.length || 1) > 1;
-    if (isMultiplayer && state.matchStarted && !state.gameOver && !state.isMatchEnding) {
-      this.isEndingTurn = true;
-      state.placedThisTurn = true;
-      state.isMaterialSelected = false;
-      state.syncUI();
-      global.BoardRenderer?.render?.();
-      const h3Ms = global.H_TIMING?.THREE_BEATS_MS ?? (3000 * Math.pow(12, 8) / 1420405751.768);
-      setTimeout(finalizeAdvancement, Math.round(h3Ms));
-      return;
-    }
-
     finalizeAdvancement();
   };
 

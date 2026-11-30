@@ -47,6 +47,7 @@
       this.ripples = [];
       this.captureFX = [];
       this._flowerTrans = { active: false, fromAlpha: 0, toAlpha: 0, startMs: 0, prevShow: false };
+      global.NyxTurnFX?.resetAll?.();
     }
 
     invalidateBackground() {
@@ -182,16 +183,17 @@
       return 1.20 - 0.20 * (k * k * (3 - 2 * k));
     }
 
-    startMatchStartAnim(boardR = 6, onComplete = null) {
+    startMatchStartAnim(boardR = 6, onComplete = null, opts = {}) {
       this.matchEndAnim = null;
       const tileSpawnSec = H1_SEC * 3;
       const ringSpacingSec = H1_SEC * 0.5;
       const boundaryFadeSec = H1_SEC;
+      const objectsFadeSec = Math.max(0, Number(opts?.objectsFadeSec) || 0);
       const totalRingsTime = Math.max(0, boardR) * ringSpacingSec + tileSpawnSec;
       this.matchStartAnim = {
-        boardR, elapsed: 0, tileSpawnSec, ringSpacingSec, boundaryFadeSec,
-        gsfDelaySec: H1_SEC, gsfPlayed: false, totalRingsTime,
-        totalDuration: totalRingsTime + boundaryFadeSec, onComplete
+        boardR, elapsed: 0, tileSpawnSec, ringSpacingSec, boundaryFadeSec, objectsFadeSec,
+        gsfDelaySec: H1_SEC, gsfPlayed: false, silent: !!opts?.silent, completed: false,
+        totalRingsTime, totalDuration: totalRingsTime + boundaryFadeSec + objectsFadeSec, onComplete
       };
       this.bgKey = '';
     }
@@ -204,11 +206,20 @@
       const ringsDur = Math.max(0, boardR) * ringSpacingSec + tileDespawnSec;
       this.matchEndAnim = {
         boardR, elapsed: 0, objectsFadeSec, tileDespawnSec, ringSpacingSec,
-        soundDelaySec: objectsFadeSec + H1_SEC, soundPlayed: false,
+        soundDelaySec: objectsFadeSec + H1_SEC, soundPlayed: false, completed: false,
         useGSF: opts.useGSF !== false, silent: !!opts.silent,
         totalDuration: objectsFadeSec + ringsDur, onComplete
       };
       this.bgKey = '';
+    }
+
+    getMatchStartObjectsAlpha() {
+      const anim = this.matchStartAnim;
+      if (!anim) return 1.0;
+      if (!anim.objectsFadeSec || anim.objectsFadeSec <= 0) return 0.0;
+      const fadeStart = anim.totalRingsTime + anim.boundaryFadeSec;
+      if (anim.elapsed <= fadeStart) return 0.0;
+      return Math.min(1.0, (anim.elapsed - fadeStart) / Math.max(0.016, anim.objectsFadeSec));
     }
 
     getMatchEndObjectsAlpha() {
@@ -221,6 +232,7 @@
     renderMatchEndBackground(ctx, nyx, math, baseHexR, zoom, originX, originY, boardR, cState, bz, dt) {
       const anim = this.matchEndAnim;
       if (!anim) return false;
+      if (anim.completed) return true;
       anim.elapsed += Math.min(0.1, Math.max(0, dt));
       if (!anim.soundPlayed && anim.elapsed >= anim.soundDelaySec) {
         anim.soundPlayed = true;
@@ -263,13 +275,14 @@
       ctx.restore();
 
       if (anim.elapsed >= anim.totalDuration) {
+        anim.completed = true;
         const cb = anim.onComplete;
-        this.matchEndAnim = null;
-        this.bgKey = '';
-        if (typeof cb === 'function') {
-          if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => cb());
-          else cb();
-        }
+        const finishAnim = () => {
+          if (typeof cb === 'function') cb();
+          if (this.matchEndAnim === anim) { this.matchEndAnim = null; this.bgKey = ''; }
+        };
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(finishAnim);
+        else finishAnim();
       }
       return true;
     }
@@ -277,10 +290,10 @@
     renderMatchStartBackground(ctx, nyx, math, baseHexR, zoom, originX, originY, boardR, cState, bz, dt) {
       const anim = this.matchStartAnim;
       if (!anim) return false;
-      anim.elapsed += Math.min(0.1, Math.max(0, dt));
+      if (!anim.completed) anim.elapsed += Math.min(0.1, Math.max(0, dt));
       if (!anim.gsfPlayed && anim.elapsed >= anim.gsfDelaySec) {
         anim.gsfPlayed = true;
-        global.AudioSynth?.playGameStartFinish?.();
+        if (!anim.silent) global.AudioSynth?.playGameStartFinish?.();
       }
 
       const effR = baseHexR - 1.5;
@@ -309,14 +322,15 @@
       }
       ctx.restore();
 
-      if (anim.elapsed >= anim.totalDuration) {
+      if (!anim.completed && anim.elapsed >= anim.totalDuration) {
+        anim.completed = true;
         const cb = anim.onComplete;
-        this.matchStartAnim = null;
-        this.bgKey = '';
-        if (typeof cb === 'function') {
-          if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => cb());
-          else cb();
-        }
+        const finishAnim = () => {
+          if (this.matchStartAnim === anim) { this.matchStartAnim = null; this.bgKey = ''; }
+          if (typeof cb === 'function') cb();
+        };
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(finishAnim);
+        else finishAnim();
       }
       return true;
     }
@@ -436,6 +450,7 @@
     }
 
     renderCaptureAndWinFX(ctx, math, nyx, originX, originY, hexRadius, dt, timeSec) {
+      if (global.NyxTurnFX) return;
       const poly = global.PolyhedronRenderer;
       for (let i = this.captureFX.length - 1; i >= 0; i--) {
         const fx = this.captureFX[i];

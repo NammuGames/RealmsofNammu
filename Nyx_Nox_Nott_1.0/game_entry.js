@@ -15,6 +15,8 @@
     'cells/Nyx_Rules.js',
     'cells/Nyx_NPC.js',
     'cells/Nyx_Board_FX.js',
+    'cells/Nyx_Turn_FX.js',
+    'cells/Nyx_End_Match.js',
     'cells/Nyx_Renderer.js',
     'cells/Nyx_Menu_And_HUD.js',
     'cells/Nyx_Menu_Pods.js',
@@ -27,7 +29,9 @@
     'Puzzle_Test_2.5/cells/Hex_Bilateral_Math_1.1.js',
     'Puzzle_Test_2.5/cells/Polyhedron_Models.js',
     'Puzzle_Test_2.5/cells/Polyhedron_Renderer.js',
-    'Puzzle_Test_2.5/cells/Polyhedron_Loop_Cache.js'
+    'Puzzle_Test_2.5/cells/Polyhedron_Loop_Cache.js',
+    'Puzzle_Test_2.5/cells/hex_ui/Alignment_Motion_FX_1.0.js',
+    'Puzzle_Test_2.5/cells/hex_ui/Alignment_Motion_FX_1.1.js'
   ];
 
   let _setupFrame = null;
@@ -46,9 +50,9 @@
         return;
       }
 
-      // Ensure shared HexMath & Polyhedron cells are loaded (skipped cleanly if Puzzle already loaded them)
+      // Ensure shared HexMath, Polyhedron & AlignmentMotionFX cells are loaded (skipped cleanly if Puzzle already loaded them)
       const loader = ctx.loader || global.HubGameLoader;
-      if (loader && (!global.HexMath || !global.PolyhedronLoopCache)) {
+      if (loader && (!global.HexMath || !global.PolyhedronLoopCache || !global.AlignmentMotionFX)) {
         const missing = SHARED_PREREQ_SCRIPTS.filter((src) => !loader.loadedScripts?.has(src));
         if (missing.length > 0) {
           await loader.loadScriptSequence(missing, null, { timeSliced: !!(opts?.timeSliced || opts?.invisibleMount) });
@@ -217,6 +221,7 @@
       const engine = ctx.engine || global.HexUIEngine;
       const ticker = ctx.ticker || global.EngineTicker;
       global.NyxNPC?.cancelScheduledTurn?.();
+      global.NyxEndMatch?.resetAll?.();
       global.NyxRenderer?.unmount?.();
       global.NyxMenuAndHUD?.unmount?.();
       _setupFrame = null;

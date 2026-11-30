@@ -128,8 +128,17 @@
       } else if (global.TurnConfirmPopup?.isOpen?.() && global.TurnConfirmPopup.frameNode) {
         hit = this.hitTestNode(global.TurnConfirmPopup.frameNode, pos.x, pos.y);
         if (!hit) {
-          const btnPlace = global.UISidebarDeck?.rightButtonNodes?.[4];
-          if (btnPlace && btnPlace.containsScreenPoint?.(pos.x, pos.y)) hit = btnPlace;
+          if (global.TurnConfirmPopup.isMenuModal?.()) {
+            const btnRet = global.UISidebarDeck?.leftButtonNodes?.[0];
+            if (btnRet && btnRet.containsScreenPoint?.(pos.x, pos.y)) hit = btnRet;
+            if (!hit) {
+              const btnEnd = global.UISidebarDeck?.rightButtonNodes?.[5];
+              if (btnEnd && !btnEnd.ghost && btnEnd.containsScreenPoint?.(pos.x, pos.y)) hit = btnEnd;
+            }
+          } else {
+            const btnPlace = global.UISidebarDeck?.rightButtonNodes?.[4];
+            if (btnPlace && btnPlace.containsScreenPoint?.(pos.x, pos.y)) hit = btnPlace;
+          }
         }
       } else {
         hit = this.hitTestNode(this.root, pos.x, pos.y);

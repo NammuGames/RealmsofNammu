@@ -413,6 +413,8 @@
 
       if (fx && !opts.fromEndTurn && !opts.fromPlacedSpawn) {
         fx.playPlacementTransition(res.q, res.r, spellHex, spellHex);
+      } else if (fx && opts.fromPlacedSpawn && opts.fromReplay) {
+        fx.triggerSingleRipple(res.q, res.r, spellHex);
       }
       if (!res.pairRays?.length) {
         if (opts.fromEndTurn) global.AudioSynth?.playConfirm?.();

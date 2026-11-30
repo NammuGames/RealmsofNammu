@@ -23,16 +23,11 @@
   const POLY_COLORS = ['shift', 'burn', 'weave', 'phase', 'lock', 'arch'];
   const cleanSeatName = (val) => String(val || '').trim().slice(0, 12);
   const POLY_SHAPES = [
-    { shapeKey: 'triangle', orientation: 'pointy' },
-    { shapeKey: 'triangle', orientation: 'flat' },
-    { shapeKey: 'square', orientation: 'pointy' },
-    { shapeKey: 'square', orientation: 'flat' },
-    { shapeKey: 'pentagon', orientation: 'pointy' },
-    { shapeKey: 'pentagon', orientation: 'flat' },
-    { shapeKey: 'hexagon', orientation: 'pointy' },
-    { shapeKey: 'hexagon', orientation: 'flat' },
-    { shapeKey: 'octagon', orientation: 'pointy' },
-    { shapeKey: 'octagon', orientation: 'flat' },
+    { shapeKey: 'triangle', orientation: 'pointy' }, { shapeKey: 'triangle', orientation: 'flat' },
+    { shapeKey: 'square', orientation: 'pointy' }, { shapeKey: 'square', orientation: 'flat' },
+    { shapeKey: 'pentagon', orientation: 'pointy' }, { shapeKey: 'pentagon', orientation: 'flat' },
+    { shapeKey: 'hexagon', orientation: 'pointy' }, { shapeKey: 'hexagon', orientation: 'flat' },
+    { shapeKey: 'octagon', orientation: 'pointy' }, { shapeKey: 'octagon', orientation: 'flat' },
     { shapeKey: 'circle', orientation: 'pointy' }
   ];
 
@@ -65,52 +60,50 @@
 
   proto._collectLocalSeatPrefs = function(gid = null) {
     const id = gid || this.getActiveGameId();
+    const freshFallback = [{ customName: '', isFreshDefault: true, isNpc: false, npcLevel: 0 }];
     if (id === 'puzzle' && global.GameSettingsCanvas?.config) {
       const cfg = global.GameSettingsCanvas.config;
       const cnt = Math.max(1, Math.min(6, cfg.playerCount || 1));
       const names = Array.isArray(cfg.playerNames) ? cfg.playerNames : [];
-      return Array.from({ length: cnt }, (_, i) => ({ customName: cleanSeatName(names[i]) }));
+      const named = [];
+      for (let i = 0; i < cnt; i++) { const n = cleanSeatName(names[i]); if (n) named.push({ customName: n }); }
+      return named.length > 0 ? named : freshFallback;
     }
     if (id === 'nyx_nox_nott' && global.NyxState) {
-      return global.NyxState.getActiveRoster().map(s => ({
-        colorKey: s.color || 'blue',
-        isNpc: (s.level || 0) > 0,
-        npcLevel: s.level || 0,
-        customName: cleanSeatName(s.customName)
-      }));
+      const named = global.NyxState.getActiveRoster()
+        .map(s => ({ colorKey: s.color || 'blue', isNpc: (s.level || 0) > 0, npcLevel: s.level || 0, customName: cleanSeatName(s.customName) }))
+        .filter(s => s.customName.length > 0);
+      return named.length > 0 ? named : freshFallback;
     }
     if (id === 'polyeris' && global.PolyerisState) {
-      return global.PolyerisState.getActiveRoster().map(s => ({
-        colorKey: s.colorKey || 'shift',
-        shapeKey: s.shapeKey || 'triangle',
-        orientation: s.orientation || 'pointy',
-        isNpc: !!s.isNpc,
-        npcLevel: s.isNpc ? (s.npcLevel || 3) : 0,
-        customName: cleanSeatName(s.customName || (s.name && !/^Player \d+$/.test(s.name) ? s.name : ''))
-      }));
+      const named = global.PolyerisState.getActiveRoster()
+        .map(s => ({
+          colorKey: s.colorKey || 'shift', shapeKey: s.shapeKey || 'triangle', orientation: s.orientation || 'pointy',
+          isNpc: !!s.isNpc, npcLevel: s.isNpc ? (s.npcLevel || 3) : 0,
+          customName: cleanSeatName(s.customName || (s.name && !/^Player \d+$/.test(s.name) ? s.name : ''))
+        }))
+        .filter(s => s.customName.length > 0);
+      return named.length > 0 ? named : freshFallback;
     }
-    return null;
+    return freshFallback;
+  };
+
+  proto.getLocalRoomTransferCount = function(gid = null) {
+    const prefs = this._collectLocalSeatPrefs?.(gid);
+    return (Array.isArray(prefs) && prefs.length > 0) ? prefs.length : 1;
   };
 
   proto._makeGhostSeat = function(gid, slotIdx, baseSlot = null) {
     const defColor = gid === 'nyx_nox_nott' ? NYX_COLORS[slotIdx % 6] : POLY_COLORS[slotIdx % 6];
     const defShape = POLY_SHAPES[slotIdx % POLY_SHAPES.length];
     return {
-      seatIndex: slotIdx,
-      zoneIndex: slotIdx,
-      active: false,
-      playerNum: null,
+      seatIndex: slotIdx, zoneIndex: slotIdx, active: false, playerNum: null,
       name: gid === 'polyeris' ? `Zone ${slotIdx + 1}` : `Player ${slotIdx + 1}`,
-      customName: '',
-      deviceName: 'Empty',
-      ownerPeerId: null,
-      isHost: false,
-      guestNum: 0,
+      customName: '', deviceName: 'Empty', ownerPeerId: null, isHost: false, guestNum: 0,
       colorKey: baseSlot?.colorKey || defColor,
       shapeKey: baseSlot?.shapeKey || defShape.shapeKey,
       orientation: baseSlot?.orientation || defShape.orientation,
-      isNpc: false,
-      npcLevel: 0
+      isNpc: false, npcLevel: 0
     };
   };
 
@@ -121,16 +114,10 @@
     const npcLevel = src.npcLevel !== undefined ? src.npcLevel : (src.isNpc ? 3 : 0);
     const guestNum = isHost ? 0 : (prev?.guestNum || this._allocateGuestNumber(ownerPeerId) || 1);
     return {
-      seatIndex: slotIdx,
-      zoneIndex: slotIdx,
-      active: true,
-      playerNum: slotIdx + 1,
-      name: `Player ${slotIdx + 1}`,
-      customName: cleanSeatName(src.customName),
+      seatIndex: slotIdx, zoneIndex: slotIdx, active: true, playerNum: slotIdx + 1,
+      name: `Player ${slotIdx + 1}`, customName: cleanSeatName(src.customName),
       deviceName: deviceName || (isHost ? 'Host' : `Guest ${guestNum}`),
-      ownerPeerId: ownerPeerId || null,
-      isHost: !!isHost,
-      guestNum,
+      ownerPeerId: ownerPeerId || null, isHost: !!isHost, guestNum,
       colorKey: src.colorKey || src.color || defColor,
       shapeKey: src.shapeKey || defShape.shapeKey,
       orientation: src.orientation || defShape.orientation,
@@ -177,46 +164,66 @@
       prevByOwner.get(s.ownerPeerId).push(s);
     });
 
-    if (gid === 'polyeris') {
-      const st = global.PolyerisState;
-      const zones = Array.from({ length: 6 }, (_, z) => {
-        const rs = st?.roster?.[z];
-        const prev = this.roomSeats?.[z];
-        const wasHost = !!(prev && prev.ownerPeerId === hostId && prev.active);
-        if (wasHost || (!prev && rs?.active)) {
-          return {
-            seatIndex: z, zoneIndex: z, active: true, playerNum: 0, name: '',
-            customName: cleanSeatName(prev?.customName || rs?.customName || (rs?.name && !/^Player \d+$/.test(rs.name) ? rs.name : '')),
-            deviceName: hostMeta.name || 'Host', ownerPeerId: hostId, isHost: true, guestNum: 0,
-            colorKey: (prev?.colorKey || rs?.colorKey || POLY_COLORS[z]),
-            shapeKey: (prev?.shapeKey || rs?.shapeKey || POLY_SHAPES[z].shapeKey),
-            orientation: (prev?.orientation || rs?.orientation || POLY_SHAPES[z].orientation),
-            isNpc: prev ? !!prev.isNpc : !!rs?.isNpc,
-            npcLevel: prev ? (prev.isNpc ? (prev.npcLevel || 3) : 0) : (rs?.isNpc ? (rs.npcLevel || 3) : 0)
-          };
-        }
-        return this._makeGhostSeat('polyeris', z, rs);
-      });
+    const usedColors = new Set(), usedShapeKeys = new Set(), usedShapePairs = new Set();
+    const trackSeat = (s) => {
+      if (!s || s.active === false) return;
+      if (s.colorKey) usedColors.add(s.colorKey);
+      if (s.shapeKey) {
+        usedShapeKeys.add(s.shapeKey);
+        usedShapePairs.add(`${s.shapeKey}:${s.orientation || 'pointy'}`);
+      }
+    };
+    const resolveFreshPref = (pref, slotIdx) => {
+      if (pref && !pref.isFreshDefault) return pref;
+      const out = { customName: '', isNpc: false, npcLevel: 0 };
+      if (gid !== 'puzzle') out.colorKey = this._pickFreeRoomColor(gid, slotIdx, usedColors);
+      if (gid === 'polyeris') {
+        const sh = this._pickFreeRoomShape(usedShapeKeys, usedShapePairs, slotIdx);
+        out.shapeKey = sh.shapeKey;
+        out.orientation = sh.orientation;
+      }
+      return out;
+    };
 
+    if (gid === 'polyeris') {
+      const zones = Array.from({ length: 6 }, (_, z) => this._makeGhostSeat('polyeris', z));
       const overflow = [];
+      const hostPrev = prevByOwner.get(hostId) || [];
+      if (hostPrev.length > 0) {
+        hostPrev.forEach((ps, idx) => {
+          const tIdx = (ps.zoneIndex >= 0 && ps.zoneIndex < 6 && !zones[ps.zoneIndex].active)
+            ? ps.zoneIndex : zones.findIndex(z => !z.active);
+          const seat = this._makeSeatDefaults('polyeris', tIdx >= 0 ? tIdx : (6 + overflow.length), hostId, hostMeta.name || 'Host', true, null, ps);
+          trackSeat(seat);
+          if (tIdx >= 0) zones[tIdx] = seat;
+          else overflow.push(seat);
+        });
+      } else {
+        const hostPrefs = this._collectLocalSeatPrefs('polyeris') || [];
+        hostPrefs.slice(0, 6).forEach((rawPref, idx) => {
+          const seat = this._makeSeatDefaults('polyeris', idx, hostId, hostMeta.name || 'Host', true, resolveFreshPref(rawPref, idx), null);
+          trackSeat(seat);
+          zones[idx] = seat;
+        });
+      }
+
       this.connections.forEach((_, pid) => {
         if (pid === hostId) return;
         const meta = this.peerMeta.get(pid) || {};
         if (!meta.guestNum) { meta.guestNum = this._allocateGuestNumber(pid); this.peerMeta.set(pid, meta); }
-        const cnt = Math.max(0, Math.min(6, meta.localPlayerCount ?? 1));
         const prevList = prevByOwner.get(pid) || [];
         const prefs = Array.isArray(meta.seatPrefs) ? meta.seatPrefs : [];
+        const cnt = Math.max(0, Math.min(6, meta.localPlayerCount ?? (prefs.length || 1)));
         for (let k = 0; k < cnt; k++) {
           const prevSeat = prevList[k] || null;
-          const pref = prefs[k] || null;
-          let targetIdx = (prevSeat && prevSeat.zoneIndex >= 0 && prevSeat.zoneIndex < 6 && !zones[prevSeat.zoneIndex].active)
-            ? prevSeat.zoneIndex
-            : zones.findIndex(z => !z.active);
-          if (targetIdx >= 0) {
-            zones[targetIdx] = this._makeSeatDefaults('polyeris', targetIdx, pid, meta.name || `Guest ${meta.guestNum}`, false, pref, prevSeat);
-          } else {
-            overflow.push(this._makeSeatDefaults('polyeris', 6 + overflow.length, pid, meta.name || `Guest ${meta.guestNum}`, false, pref, prevSeat));
-          }
+          const tIdx = (prevSeat && prevSeat.zoneIndex >= 0 && prevSeat.zoneIndex < 6 && !zones[prevSeat.zoneIndex].active)
+            ? prevSeat.zoneIndex : zones.findIndex(z => !z.active);
+          const slotIdx = tIdx >= 0 ? tIdx : (6 + overflow.length);
+          const pref = prevSeat ? null : resolveFreshPref(prefs[k] || null, slotIdx);
+          const seat = this._makeSeatDefaults('polyeris', slotIdx, pid, meta.name || `Guest ${meta.guestNum}`, false, pref, prevSeat);
+          trackSeat(seat);
+          if (tIdx >= 0) zones[tIdx] = seat;
+          else overflow.push(seat);
         }
       });
 
@@ -225,37 +232,39 @@
       return this.roomSeats;
     }
 
-    // Puzzle or Nyx (contiguous active seats at top, padded with trailing ghost slots up to 6)
+    // Puzzle or Nyx (contiguous active seats in queue order, padded with trailing ghost slots up to 6)
     const seats = [];
     const hostPrev = prevByOwner.get(hostId) || [];
-    const nyx = (gid === 'nyx_nox_nott') ? global.NyxState : null;
-    const nyxHostSlots = nyx ? nyx.getActiveRoster() : [];
-    const hostCount = gid === 'nyx_nox_nott'
-      ? Math.max(1, Math.min(6, hostPrev.length || nyxHostSlots.length || this.hostLocalPlayerCount || 1))
-      : Math.max(1, Math.min(6, this.hostLocalPlayerCount || this.localPlayerCount || 1));
-
-    const puzzleNames = (gid === 'puzzle' && Array.isArray(global.GameSettingsCanvas?.config?.playerNames))
-      ? global.GameSettingsCanvas.config.playerNames : [];
-    for (let i = 0; i < hostCount; i++) {
-      const prev = hostPrev[i] || null;
-      const nyxSlot = nyxHostSlots[i];
-      const pref = nyxSlot
-        ? { colorKey: nyxSlot.color, isNpc: (nyxSlot.level || 0) > 0, npcLevel: nyxSlot.level || 0, customName: cleanSeatName(nyxSlot.customName) }
-        : { customName: cleanSeatName(puzzleNames[i]) };
-      seats.push(this._makeSeatDefaults(gid, seats.length, hostId, hostMeta.name || 'Host', true, pref, prev));
+    if (hostPrev.length > 0) {
+      hostPrev.forEach(prev => {
+        const seat = this._makeSeatDefaults(gid, seats.length, hostId, hostMeta.name || 'Host', true, null, prev);
+        trackSeat(seat);
+        seats.push(seat);
+      });
+    } else {
+      const hostPrefs = this._collectLocalSeatPrefs(gid) || [];
+      hostPrefs.slice(0, 6).forEach((rawPref, idx) => {
+        const seat = this._makeSeatDefaults(gid, seats.length, hostId, hostMeta.name || 'Host', true, resolveFreshPref(rawPref, idx), null);
+        trackSeat(seat);
+        seats.push(seat);
+      });
     }
 
     this.connections.forEach((_, pid) => {
       if (pid === hostId) return;
       const meta = this.peerMeta.get(pid) || {};
       if (!meta.guestNum) { meta.guestNum = this._allocateGuestNumber(pid); this.peerMeta.set(pid, meta); }
-      const cnt = Math.max(0, Math.min(6, meta.localPlayerCount ?? 1));
       const prevList = prevByOwner.get(pid) || [];
       const prefs = Array.isArray(meta.seatPrefs) ? meta.seatPrefs : [];
+      const cnt = Math.max(0, Math.min(6, meta.localPlayerCount ?? (prefs.length || 1)));
       meta.seatIndex = seats.length;
       this.peerMeta.set(pid, meta);
       for (let k = 0; k < cnt; k++) {
-        seats.push(this._makeSeatDefaults(gid, seats.length, pid, meta.name || `Guest ${meta.guestNum}`, false, prefs[k] || null, prevList[k] || null));
+        const prevSeat = prevList[k] || null;
+        const pref = prevSeat ? null : resolveFreshPref(prefs[k] || null, seats.length);
+        const seat = this._makeSeatDefaults(gid, seats.length, pid, meta.name || `Guest ${meta.guestNum}`, false, pref, prevSeat);
+        trackSeat(seat);
+        seats.push(seat);
       }
     });
 
@@ -283,10 +292,23 @@
     return true;
   };
 
-  proto._pickFreeRoomColor = function(gid, fallbackIdx = 0) {
+  proto._pickFreeRoomColor = function(gid, fallbackIdx = 0, usedOverride = null) {
     const palette = gid === 'nyx_nox_nott' ? NYX_COLORS : POLY_COLORS;
-    const used = new Set((this.roomSeats || []).filter(s => s && s.active !== false).map(s => s.colorKey));
+    const used = usedOverride || new Set((this.roomSeats || []).filter(s => s && s.active !== false).map(s => s.colorKey));
     return palette.find(c => !used.has(c)) || palette[fallbackIdx % palette.length];
+  };
+
+  proto._pickFreeRoomShape = function(usedKeys = null, usedPairs = null, fallbackIdx = 0) {
+    let keys = usedKeys, pairs = usedPairs;
+    if (!keys || !pairs) {
+      keys = new Set(); pairs = new Set();
+      (this.roomSeats || []).forEach(s => {
+        if (s && s.active !== false && s.shapeKey) { keys.add(s.shapeKey); pairs.add(`${s.shapeKey}:${s.orientation || 'pointy'}`); }
+      });
+    }
+    return POLY_SHAPES.find(p => !keys.has(p.shapeKey))
+      || POLY_SHAPES.find(p => !pairs.has(`${p.shapeKey}:${p.orientation}`))
+      || POLY_SHAPES[fallbackIdx % POLY_SHAPES.length];
   };
 
   proto._syncPeerCountFromSeats = function(peerId) {
@@ -324,10 +346,11 @@
         this.peerMeta.set(actorPeerId, meta);
       }
       const freeCol = gid === 'puzzle' ? null : this._pickFreeRoomColor(gid, idx);
+      const freeSh = gid === 'polyeris' ? this._pickFreeRoomShape(null, null, idx) : null;
       const pref = {
         colorKey: freeCol,
-        shapeKey: target.shapeKey,
-        orientation: target.orientation,
+        shapeKey: freeSh?.shapeKey || target.shapeKey,
+        orientation: freeSh?.orientation || target.orientation,
         isNpc: false,
         npcLevel: 0
       };

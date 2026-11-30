@@ -196,18 +196,30 @@
 
     getSeatList() {
       const net = global.NetworkP2PManager;
-      const live = net?.getRoomSeats?.();
+      const hasLiveRoom = !!(net && (net.role === 'host' || (net.role === 'guest' && (net.isConnected?.() || net._isMatchActive?.()))));
+      const live = hasLiveRoom ? net.getRoomSeats?.() : null;
       if (Array.isArray(live) && live.length > 0) return live;
       const savedSeats = this.savedMatch?.rosterMeta?.roomSeats;
       if (Array.isArray(savedSeats) && savedSeats.length > 0) return savedSeats;
       const gid = this.getActiveGameId();
-      const cnt = this.savedMatch?.playerCount || net?.getActiveGameAdapter?.(gid)?.getLocalPlayerCount?.() || 1;
-      const localPrefs = net?._collectLocalSeatPrefs?.(gid) || [];
-      const out = Array.from({ length: cnt }, (_, i) => ({
-        seatIndex: i, zoneIndex: i, active: true, playerNum: i + 1, name: `Player ${i + 1}`,
-        customName: localPrefs[i]?.customName || '',
-        deviceName: 'Local', ownerPeerId: net?.myPeerId || 'local', isHost: true, guestNum: 0
-      }));
+      const localPrefs = !this.isSavedReentryMode() ? (net?._collectLocalSeatPrefs?.(gid) || []) : [];
+      const cnt = this.isSavedReentryMode()
+        ? (this.savedMatch?.playerCount || 1)
+        : Math.max(1, localPrefs.length);
+      const out = Array.from({ length: cnt }, (_, i) => {
+        const pref = localPrefs[i] || {};
+        const defCol = (gid !== 'puzzle') ? (pref.colorKey || net?._pickFreeRoomColor?.(gid, i)) : undefined;
+        const defSh = (gid === 'polyeris' && !pref.shapeKey) ? net?._pickFreeRoomShape?.(null, null, i) : null;
+        return {
+          seatIndex: i, zoneIndex: i, active: true, playerNum: i + 1, name: `Player ${i + 1}`,
+          customName: pref.customName || '',
+          colorKey: defCol,
+          shapeKey: pref.shapeKey || defSh?.shapeKey,
+          orientation: pref.orientation || defSh?.orientation,
+          isNpc: !!pref.isNpc, npcLevel: pref.npcLevel || 0,
+          deviceName: 'Local', ownerPeerId: net?.myPeerId || 'local', isHost: true, guestNum: 0
+        };
+      });
       if (!this.isSavedReentryMode()) {
         while (out.length < 6) {
           const i = out.length;

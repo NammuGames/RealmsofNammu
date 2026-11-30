@@ -295,7 +295,27 @@
   };
 
   Proto._focusTextInput = function() {
-    if (typeof document === 'undefined' || !this._textPopup) return;
+    const tp = this._textPopup;
+    if (typeof document === 'undefined' || !tp) return;
+    if (global.NammuMobileInputBar?.open) {
+      global.NammuMobileInputBar.open({
+        label: tp.uppercase ? 'ROOM' : (tp.title || 'NAME'),
+        value: tp.value,
+        placeholder: tp.placeholder || (tp.uppercase ? 'CODE' : 'Name'),
+        maxLength: tp.maxLength || 18,
+        uppercase: !!tp.uppercase,
+        onInput: (v) => {
+          if (!this._textPopup) return;
+          if (this._textPopup.value !== v) {
+            this._textPopup.value = v;
+            global.AudioSynth?.playClick?.();
+          }
+        },
+        onConfirm: () => this.confirmTextPopup(),
+        onCancel: () => this.cancelTextPopup()
+      });
+      return;
+    }
     let inp = document.getElementById('nyx-hidden-text-input');
     if (!inp) {
       inp = document.createElement('input');
@@ -303,8 +323,8 @@
       Object.assign(inp.style, { position: 'fixed', opacity: '0', pointerEvents: 'none', left: '-999px', top: '0', fontSize: '16px' });
       document.body.appendChild(inp);
     }
-    inp.maxLength = this._textPopup.maxLength || 18;
-    inp.value = this._textPopup.value;
+    inp.maxLength = tp.maxLength || 18;
+    inp.value = tp.value;
     inp.oninput = () => {
       if (!this._textPopup) return;
       let v = inp.value;
@@ -341,6 +361,7 @@
 
   Proto._closeTextPopupSilent = function() {
     this._textPopup = null;
+    global.NammuMobileInputBar?.close?.();
     if (typeof document !== 'undefined') document.getElementById('nyx-hidden-text-input')?.blur?.();
   };
 

@@ -131,6 +131,14 @@
     g.roleBadge = roleBadge;
     g.lobbyMode = lobbyMode;
 
+    const extractPlayerCustomName = (p) => {
+      if (!p) return '';
+      if (typeof p.customName === 'string' && p.customName.trim()) return p.customName.trim().slice(0, 12);
+      if (typeof p.name === 'string' && /^P\d+:\s+/.test(p.name)) return p.name.replace(/^P\d+:\s+/, '').trim().slice(0, 12);
+      return '';
+    };
+    const capturedPlayerNames = Array.from({ length: 6 }, (_, i) => extractPlayerCustomName(g.players?.[i]));
+
     return {
       id, game: 'puzzle', name: matchName, matchName, matchType, tagNumber,
       isDraft: false, matchStarted: true, isLobbyPlaceholder: false,
@@ -138,6 +146,7 @@
       createdAt: existing?.createdAt || Date.now(), updatedAt: Date.now(),
       round: g.round, maxRounds: g.maxRounds, isEndless: !!g.isEndless,
       level: g.level, boardRadius: g.boardRadius, playerCount: g.playerCount,
+      playerNames: capturedPlayerNames,
       activePlayerIndex: g.activePlayerIndex, currentPlayerId: g.currentPlayerId,
       score: g.score, hp: g.hp, maxHp: g.maxHp, pendingHeal: g.pendingHeal || 0,
       gameOver: !!g.gameOver, turnPhase: g.turnPhase || 'MID_TURN',
@@ -182,6 +191,7 @@
       isEndless: !!(mc?.isEndless ?? presetSnap?.match?.isEndless),
       boardRadius: mc?.boardRadius ?? presetSnap?.match?.boardRadius ?? 6,
       playerCount: Math.max(1, Math.min(6, Number(opts.playerCount) || 1)),
+      playerNames: Array.isArray(opts.playerNames) ? opts.playerNames.slice(0, 6).map(n => String(n || '').trim().slice(0, 12)) : (Array.isArray(mc?.playerNames) ? mc.playerNames.slice(0, 6).map(n => String(n || '').trim().slice(0, 12)) : null),
       presetName: opts.presetName || mc?.presetName || presetSnap?.name || (isPuzzle ? 'Meditate' : 'Standard'),
       matchConfig: mc, presetSnapshot: presetSnap,
       roster: opts.roster ? deepClone(opts.roster) : null,
@@ -211,6 +221,7 @@
       name: nextName,
       matchName: nextName,
       playerCount: patch.playerCount !== undefined ? Math.max(1, Math.min(6, Number(patch.playerCount) || 1)) : existing.playerCount,
+      playerNames: patch.playerNames !== undefined ? patch.playerNames.slice(0, 6).map(n => String(n || '').trim().slice(0, 12)) : existing.playerNames,
       presetName: patch.presetName !== undefined ? patch.presetName : existing.presetName,
       matchConfig: patch.matchConfig !== undefined ? deepClone(patch.matchConfig) : existing.matchConfig,
       presetSnapshot: patch.presetSnapshot !== undefined ? deepClone(patch.presetSnapshot) : existing.presetSnapshot,
@@ -238,10 +249,13 @@
     const isPuzzle = (gId === 'puzzle');
     const presetSnapshot = isPuzzle ? buildPresetSnapshotFromMatch(source) : null;
     const matchConfig = source.matchConfig ? deepClone(source.matchConfig) : (presetSnapshot ? deepClone({ ...presetSnapshot.match, presetName: presetSnapshot.name }) : null);
+    const srcNames = Array.isArray(source.playerNames) ? source.playerNames
+      : (Array.isArray(source.players) ? source.players.map(p => p?.customName || (typeof p?.name === 'string' && /^P\d+:\s+/.test(p.name) ? p.name.replace(/^P\d+:\s+/, '') : '')) : null);
     return this.createDraft({
       game: gId,
       name: cleanName,
       playerCount: source.playerCount || 1,
+      playerNames: srcNames,
       presetName: source.presetName || presetSnapshot?.name || 'Custom',
       matchConfig,
       presetSnapshot,
@@ -393,6 +407,16 @@
     g.activePlayerIndex = snap.activePlayerIndex || 0;
     g.currentPlayerId = snap.currentPlayerId || 1;
     g.players = deepClone(snap.players || []);
+    if (global.GameSettingsCanvas?.config) {
+      const restoredNames = Array.from({ length: 6 }, (_, i) => {
+        const p = g.players?.[i];
+        const fromP = (typeof p?.customName === 'string' && p.customName.trim()) ? p.customName.trim()
+          : (typeof p?.name === 'string' && /^P\d+:\s+/.test(p.name) ? p.name.replace(/^P\d+:\s+/, '').trim() : '');
+        const fromSnap = snap.playerNames?.[i] || snap.matchConfig?.playerNames?.[i] || '';
+        return String(fromP || fromSnap || '').trim().slice(0, 12);
+      });
+      if (restoredNames.some(Boolean)) global.GameSettingsCanvas.config.playerNames = restoredNames;
+    }
     g.archZones = deepClone(snap.archZones || []);
     g.fortifiedTiles = new Set(snap.fortifiedTiles || []);
     g.activeDamageTiles = [];

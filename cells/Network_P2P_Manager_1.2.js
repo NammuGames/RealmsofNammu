@@ -198,7 +198,7 @@
       return;
     }
 
-    if (msg.type === 'MATCH_START_INIT' && this.role === 'guest' && msg.config) {
+    if (msg.type === 'MATCH_START_INIT' && this.role === 'guest' && (msg.config || msg.snap)) {
       if (msg.syncId) this._publishRoom?.({ type: 'STATE_ACK', syncId: msg.syncId }, fromPeerId);
       if (msg.syncId && msg.syncId === this._lastRemoteSyncKey) return;
       this._lastRemoteSyncKey = msg.syncId || '';

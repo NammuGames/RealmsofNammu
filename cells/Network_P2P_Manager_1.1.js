@@ -63,7 +63,7 @@
           matchStarted: this.matchStarted
         });
       } else {
-        this.peerMeta.clear();
+        this.roomSeats = []; this.peerMeta.clear();
         this.peerMeta.set(this.myPeerId, { name: prof.name || 'Host', seatIndex: 0, localPlayerCount: localCount });
         this._rebuildSeatRoster();
       }

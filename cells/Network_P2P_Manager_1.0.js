@@ -284,12 +284,13 @@
       const prof = global.MemoryCardManager?.getProfile?.() || { name: 'Guest' };
       const gid = this.getActiveGameId();
       const seatPrefs = this._collectLocalSeatPrefs ? this._collectLocalSeatPrefs(gid) : null;
+      const transferCount = (Array.isArray(seatPrefs) && seatPrefs.length > 0) ? seatPrefs.length : (this.localPlayerCount || 1);
       this._publishRoom({
         type: 'HELLO',
         gameId: gid,
         peerId: this.myPeerId,
         name: prof.name || 'Guest',
-        localPlayerCount: this.localPlayerCount,
+        localPlayerCount: transferCount,
         seatPrefs
       });
     }

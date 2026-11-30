@@ -397,9 +397,11 @@
         this.turnOrder.push(z);
         this.zoneOwners[z] = { state: 'active', ownerSlot: z };
 
+        const cname = String(slot.customName || (slot.name && !/^Player \d+$/.test(slot.name) ? slot.name : '')).trim().slice(0, 12);
         this.players.push({
           slotIdx: z,
-          name: slot.name || `Player ${z + 1}`,
+          name: cname || slot.name || `Player ${z + 1}`,
+          customName: cname,
           homeZone: z,
           colorKey: slot.colorKey,
           shapeKey: slot.shapeKey || 'triangle',

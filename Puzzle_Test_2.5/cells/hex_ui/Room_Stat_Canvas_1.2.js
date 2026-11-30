@@ -319,7 +319,28 @@
   };
 
   proto._focusRoomTextInput = function() {
-    if (typeof document === 'undefined' || !this._textPopup) return;
+    const tp = this._textPopup;
+    if (typeof document === 'undefined' || !tp) return;
+    if (global.NammuMobileInputBar?.open) {
+      global.NammuMobileInputBar.open({
+        label: tp.title || 'PLAYER NAME',
+        value: tp.value,
+        placeholder: 'Player',
+        maxLength: tp.maxLength || 12,
+        uppercase: false,
+        onInput: (v) => {
+          if (!this._textPopup) return;
+          if (this._textPopup.value !== v) {
+            this._textPopup.value = v;
+            global.AudioSynth?.playClick?.();
+            global.BoardRenderer?.render?.();
+          }
+        },
+        onConfirm: () => this.confirmRoomTextPopup(),
+        onCancel: () => this.cancelRoomTextPopup()
+      });
+      return;
+    }
     let inp = document.getElementById('room-seat-name-input');
     if (!inp) {
       inp = document.createElement('input');
@@ -329,8 +350,8 @@
       Object.assign(inp.style, { position: 'fixed', opacity: '0', pointerEvents: 'none', left: '-999px', top: '0', fontSize: '16px' });
       document.body.appendChild(inp);
     }
-    inp.maxLength = this._textPopup.maxLength || 12;
-    inp.value = this._textPopup.value;
+    inp.maxLength = tp.maxLength || 12;
+    inp.value = tp.value;
     inp.oninput = () => {
       if (!this._textPopup) return;
       const v = String(inp.value || '').slice(0, this._textPopup.maxLength || 12);
@@ -351,6 +372,7 @@
 
   proto._closeRoomTextPopupSilent = function() {
     this._textPopup = null;
+    global.NammuMobileInputBar?.close?.();
     if (typeof document !== 'undefined') document.getElementById('room-seat-name-input')?.blur?.();
   };
 

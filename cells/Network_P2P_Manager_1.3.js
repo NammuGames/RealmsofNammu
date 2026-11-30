@@ -133,7 +133,20 @@
       peers: Array.from(this.peerMeta.entries()),
       ...initData
     };
+    if (this._pendingSync) { clearInterval(this._pendingSync.timer); this._pendingSync = null; }
     this._publishRoom?.(payload, '*');
+    if (this.connections.size > 0) {
+      let retries = 0;
+      const timer = setInterval(() => {
+        if (!this._pendingSync || this._pendingSync.syncId !== syncId || !this.isConnected() || ++retries > 5) {
+          clearInterval(timer);
+          if (this._pendingSync?.syncId === syncId) this._pendingSync = null;
+          return;
+        }
+        this._publishRoom?.(payload, '*');
+      }, 2400);
+      this._pendingSync = { syncId, msg: payload, timer };
+    }
   };
 
   proto._applyRemoteMatchStartInit = async function(msg) {
@@ -152,9 +165,9 @@
     if (global.MemoryCardManager && msg.matchId) global.MemoryCardManager.setActiveMatchId?.(msg.matchId, gid);
     const ad = this.getActiveGameAdapter(gid);
     const menu = ad.menu?.();
-    this._applyingRemote = true;
-    try {
-      const startAnimated = () => {
+    const startAnimated = () => {
+      this._applyingRemote = true;
+      try {
         if (gid === 'puzzle') {
           if (global.GameState && this.matchName) global.GameState.matchName = this.matchName;
           global.MatchOrchestrator?.initMatch?.(global.GameState, msg.config, { preRolled: msg, fromRemote: true });
@@ -163,16 +176,16 @@
           menu._applyRemoteMatchStartInit(msg);
         }
         this._updateDrawerUI();
-      };
-      if (global.RoomStatCanvas?.isOpen?.()) {
-        global.RoomStatCanvas.close({ returnToMenu: false, immediate: false, silent: true, onDone: startAnimated });
-      } else if (menu?.isOpen?.()) {
-        if (gid === 'puzzle') menu.close(startAnimated);
-        else { menu.closeSetupMenu?.(); startAnimated(); }
-      } else {
-        startAnimated();
-      }
-    } finally { this._applyingRemote = false; }
+      } finally { this._applyingRemote = false; }
+    };
+    if (global.RoomStatCanvas?.isOpen?.()) {
+      global.RoomStatCanvas.close({ returnToMenu: false, immediate: false, silent: true, onDone: startAnimated });
+    } else if (menu?.isOpen?.()) {
+      if (gid === 'puzzle') menu.close(startAnimated);
+      else { menu.closeSetupMenu?.(); startAnimated(); }
+    } else {
+      startAnimated();
+    }
   };
 
   /** Invoked when a turn completes (Phase E in Puzzle, or end-of-turn in Nyx/Polyeris). */

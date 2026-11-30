@@ -118,8 +118,8 @@
     const code = nyx.config?.pendingRoomCode || global.MemoryCardManager?.generateUniqueRoomCode?.('nyx_nox_nott') || 'NYX1';
     if (nyx.config) nyx.config.pendingRoomCode = code;
     const matchName = String(nyx.config?.pendingMatchName || '').trim();
-    const activeCount = nyx.getActiveRoster().length;
-    net.hostRoom(code, { gameId: 'nyx_nox_nott', matchName, localPlayerCount: activeCount }).catch(() => {});
+    const transferCount = net.getLocalRoomTransferCount?.('nyx_nox_nott') || 1;
+    net.hostRoom(code, { gameId: 'nyx_nox_nott', matchName, localPlayerCount: transferCount }).catch(() => {});
     global.RoomStatCanvas?.open?.({ origin: originId });
   };
 
@@ -129,7 +129,8 @@
     const clean = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
     if (clean.length < 4) return;
     net._awaitingEnterMatch = false;
-    net.joinRoom(clean, { gameId: 'nyx_nox_nott', keepSearching: true, localPlayerCount: nyx.getActiveRoster().length }).catch(() => {});
+    const transferCount = net.getLocalRoomTransferCount?.('nyx_nox_nott') || 1;
+    net.joinRoom(clean, { gameId: 'nyx_nox_nott', keepSearching: true, localPlayerCount: transferCount }).catch(() => {});
     global.RoomStatCanvas?.open?.({ origin: originId });
   };
 
@@ -410,7 +411,10 @@
       else if (isSelected) borderCol = '#ff9214';
       else if (slot.active) borderCol = ro ? '#953ffd' : (isDupe ? '#ff3333' : '#10f000');
 
-      const cname = String(slot.customName || '').trim().slice(0, 12);
+      const fallbackSnapName = (ro && slot.active)
+        ? (armedSave?.snapshot?.players?.[idx]?.customName || armedSave?.rosterMeta?.roomSeats?.filter(s => s && s.active !== false)?.[idx]?.customName || '')
+        : '';
+      const cname = String(slot.customName || fallbackSnapName || '').trim().slice(0, 12);
       return {
         type: 'preset_name',
         id: `local-player-slot-${idx}`,
@@ -568,6 +572,8 @@
   Proto._applyRemoteSnapshot = function(saveOrSnap) {
     const nyx = global.NyxState, mc = global.MemoryCardManager;
     const snap = saveOrSnap?.snapshot || saveOrSnap;
+    const wasStarted = !!nyx?.matchStarted;
+    const prevRadius = nyx?.boardRadius;
     if (!nyx || !snap || !nyx.importMatchSnapshot?.(snap)) return false;
     global.NyxNPC?.cancelScheduledTurn?.();
     if (saveOrSnap?.id) {
@@ -577,7 +583,13 @@
     }
     if (saveOrSnap?.turnLog && global.NetTurnLog) global.NetTurnLog.importState(saveOrSnap.turnLog);
     this.closeSetupMenu();
-    global.NyxRenderer?.startMatch?.(nyx.boardRadius || 6);
+    if (!wasStarted) {
+      global.NyxRenderer?.startMatch?.(nyx.boardRadius || 6);
+    } else {
+      global.NyxRenderer?.clearTransientFX?.();
+      if (prevRadius !== nyx.boardRadius) global.NyxBoardFX?.invalidateBackground?.();
+      global.NyxRenderer?.triggerNPCIfNeeded?.();
+    }
     this.syncAll();
     return true;
   };
@@ -588,6 +600,7 @@
     if (!nyx || !snapWrap?.snapshot) return false;
     global.NetTurnLog?.reset?.(msg.matchId, 'nyx_nox_nott');
     if (msg.matchId) mc?.setActiveMatchId?.(msg.matchId, 'nyx_nox_nott');
+    nyx.matchStarted = false;
     this._applyRemoteSnapshot(snapWrap);
     this.saveActiveNyxMatch?.();
     return true;

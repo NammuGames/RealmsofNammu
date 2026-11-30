@@ -86,7 +86,8 @@
     const armedDraft = this.getArmedDraft ? this.getArmedDraft() : null;
     const matchName = String(armedDraft?.matchName || this.config.pendingMatchName || '').trim();
     this.config.lobbyMode = 'Online';
-    net.hostRoom(roomCode, { matchName, localPlayerCount: this.config.playerCount }).then((res) => {
+    const transferCount = net.getLocalRoomTransferCount?.('puzzle') || 1;
+    net.hostRoom(roomCode, { matchName, localPlayerCount: transferCount }).then((res) => {
       if (res?.roomCode) this.config.pendingRoomCode = res.roomCode;
     }).catch(() => {});
     if (global.RoomStatCanvas?.open) {
@@ -102,7 +103,8 @@
     this._joinRoomCode = cleanCode;
     this.config.lobbyMode = 'Online';
     net._awaitingEnterMatch = false;
-    net.joinRoom(cleanCode, { keepSearching: true, localPlayerCount: this.config.playerCount }).catch(() => {});
+    const transferCount = net.getLocalRoomTransferCount?.('puzzle') || 1;
+    net.joinRoom(cleanCode, { keepSearching: true, localPlayerCount: transferCount }).catch(() => {});
     if (global.RoomStatCanvas?.open) {
       global.RoomStatCanvas.open({ origin: originId });
     }
@@ -224,7 +226,19 @@
     if (!Array.isArray(this.config.playerNames) || this.config.playerNames.length < 6) {
       this.config.playerNames = Array.from({ length: 6 }, (_, i) => String(this.config.playerNames?.[i] || '').trim().slice(0, 12));
     }
-    const savedNames = ro ? (armedSave?.rosterMeta?.roomSeats?.map(s => s?.customName || '') || armedSave?.playerNames || []) : null;
+    let savedNames = null;
+    if (ro && armedSave) {
+      const fromSeats = Array.isArray(armedSave.rosterMeta?.roomSeats)
+        ? armedSave.rosterMeta.roomSeats.filter(s => s && s.active !== false).map(s => String(s.customName || '').trim())
+        : [];
+      const fromPlayers = Array.isArray(armedSave.players)
+        ? armedSave.players.map(p => (typeof p?.customName === 'string' && p.customName.trim())
+            ? p.customName.trim()
+            : (typeof p?.name === 'string' && /^P\d+:\s+/.test(p.name) ? p.name.replace(/^P\d+:\s+/, '').trim() : ''))
+        : [];
+      const fromArr = Array.isArray(armedSave.playerNames) ? armedSave.playerNames : (Array.isArray(armedSave.matchConfig?.playerNames) ? armedSave.matchConfig.playerNames : []);
+      savedNames = Array.from({ length: 6 }, (_, i) => String(fromSeats[i] || fromPlayers[i] || fromArr[i] || '').trim().slice(0, 12));
+    }
     const names = savedNames || this.config.playerNames;
 
     const items = Array.from({ length: 6 }, (_, idx) => {

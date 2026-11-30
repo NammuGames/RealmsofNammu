@@ -38,19 +38,30 @@
   proto._syncLockedRoomSeats = function() {
     const owners = Array.isArray(this.seatOwners) ? this.seatOwners : [];
     const existing = Array.isArray(this.roomSeats) ? this.roomSeats : [];
+    const existingActive = existing.filter(s => s && s.active !== false);
     const out = [];
     for (let i = 0; i < owners.length; i++) {
       const ownerId = owners[i];
-      const prev = existing[i] || {};
+      const prev = existingActive[i] || existing[i] || {};
       const meta = ownerId ? this.peerMeta.get(ownerId) : null;
       const isHostSeat = !!(ownerId && ownerId === this.hostPeerId);
+      const guestNum = isHostSeat ? 0 : (prev.guestNum || meta?.guestNum || this.getGuestNumberForPeer?.(ownerId) || 1);
       out.push({
         seatIndex: i,
+        zoneIndex: prev.zoneIndex ?? i,
+        active: true,
         playerNum: i + 1,
         name: prev.name || `Player ${i + 1}`,
-        deviceName: meta?.name || prev.deviceName || (isHostSeat ? 'Host' : 'Guest'),
+        customName: String(prev.customName || '').trim().slice(0, 12),
+        deviceName: meta?.name || prev.deviceName || (isHostSeat ? 'Host' : `Guest ${guestNum}`),
         ownerPeerId: ownerId || null,
-        isHost: isHostSeat
+        isHost: isHostSeat,
+        guestNum,
+        colorKey: prev.colorKey,
+        shapeKey: prev.shapeKey,
+        orientation: prev.orientation,
+        isNpc: !!prev.isNpc,
+        npcLevel: prev.npcLevel || 0
       });
     }
     this.roomSeats = out;
@@ -62,16 +73,33 @@
     if (Array.isArray(meta.peers)) this.peerMeta = new Map(meta.peers);
     if (Array.isArray(meta.seatOwners)) this.seatOwners = meta.seatOwners.slice();
     if (Array.isArray(meta.roomSeats) && meta.roomSeats.length > 0) {
-      this.roomSeats = meta.roomSeats.map((s, idx) => ({
-        seatIndex: s.seatIndex ?? idx,
-        playerNum: s.playerNum ?? (idx + 1),
-        name: s.name || `Player ${idx + 1}`,
-        deviceName: s.deviceName || (s.isHost ? 'Host' : 'Guest'),
-        ownerPeerId: s.ownerPeerId ?? this.seatOwners[idx] ?? null,
-        isHost: !!(s.isHost || (s.ownerPeerId && s.ownerPeerId === this.hostPeerId))
-      }));
+      let pNum = 1;
+      this.roomSeats = meta.roomSeats.map((s, idx) => {
+        const isAct = s.active !== false;
+        const ownerId = isAct ? (s.ownerPeerId ?? this.seatOwners[pNum - 1] ?? null) : null;
+        const isHostSeat = !!(isAct && (s.isHost || (ownerId && ownerId === this.hostPeerId)));
+        const peerInfo = ownerId ? this.peerMeta.get(ownerId) : null;
+        const guestNum = (!isAct || isHostSeat) ? 0 : (s.guestNum || peerInfo?.guestNum || 1);
+        return {
+          seatIndex: s.seatIndex ?? idx,
+          zoneIndex: s.zoneIndex ?? idx,
+          active: isAct,
+          playerNum: isAct ? (s.playerNum ?? pNum++) : null,
+          name: s.name || `Player ${idx + 1}`,
+          customName: String(s.customName || '').trim().slice(0, 12),
+          deviceName: s.deviceName || (isAct ? (isHostSeat ? 'Host' : `Guest ${guestNum}`) : 'Empty'),
+          ownerPeerId: ownerId,
+          isHost: isHostSeat,
+          guestNum,
+          colorKey: s.colorKey,
+          shapeKey: s.shapeKey,
+          orientation: s.orientation,
+          isNpc: !!s.isNpc,
+          npcLevel: s.npcLevel || 0
+        };
+      });
       if (this.seatOwners.length === 0) {
-        this.seatOwners = this.roomSeats.map(s => s.ownerPeerId || null);
+        this.seatOwners = this.roomSeats.filter(s => s.active !== false).map(s => s.ownerPeerId || null);
       }
     } else if (this.seatOwners.length > 0) {
       this._syncLockedRoomSeats();

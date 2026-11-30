@@ -87,8 +87,8 @@
     const code = st.config?.pendingRoomCode || global.MemoryCardManager?.generateUniqueRoomCode?.('polyeris') || 'PLY1';
     if (st.config) st.config.pendingRoomCode = code;
     const matchName = String(st.config?.pendingMatchName || '').trim();
-    const activeCount = st.getActiveRoster().length;
-    net.hostRoom(code, { gameId: 'polyeris', matchName, localPlayerCount: activeCount }).catch(() => {});
+    const transferCount = net.getLocalRoomTransferCount?.('polyeris') || 1;
+    net.hostRoom(code, { gameId: 'polyeris', matchName, localPlayerCount: transferCount }).catch(() => {});
     global.RoomStatCanvas?.open?.({ origin: originId });
   };
 
@@ -98,7 +98,8 @@
     const clean = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
     if (clean.length < 4) return;
     net._awaitingEnterMatch = false;
-    net.joinRoom(clean, { gameId: 'polyeris', keepSearching: true, localPlayerCount: st.getActiveRoster().length }).catch(() => {});
+    const transferCount = net.getLocalRoomTransferCount?.('polyeris') || 1;
+    net.joinRoom(clean, { gameId: 'polyeris', keepSearching: true, localPlayerCount: transferCount }).catch(() => {});
     global.RoomStatCanvas?.open?.({ origin: originId });
   };
 

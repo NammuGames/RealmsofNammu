@@ -440,12 +440,15 @@
       if (st.config) { st.config.pendingMatchName = ''; st.config.pendingRoomCode = ''; }
       st._namesLockedInMatch = true;
       this._armedMatchId = save.id;
+      if (save.matchType === 'Host' && net?.openSavedOnlineRoom) {
+        net.openSavedOnlineRoom(save, { gameId: 'polyeris', openCanvas: false, autoSyncOnConnect: true });
+      }
       this.closeSetupMenu();
       ren?.clearSelection?.();
       ren?.invalidateBackground?.();
       ren?.syncViewToActivePlayer?.(true);
       ren?.resetCamera?.();
-      if (save.matchType === 'Host' && net?.role === 'host') {
+      if (save.matchType === 'Host' && !net?.openSavedOnlineRoom && net?.role === 'host') {
         setTimeout(() => net.syncFullState?.('MATCH_RESUME'), 200);
       } else if (save.matchType === 'Guest' && net?.role === 'guest') {
         net.requestLogCatchUp?.();

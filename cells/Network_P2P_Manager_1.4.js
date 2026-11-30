@@ -282,4 +282,118 @@
     }
     return true;
   };
+
+  /**
+   * Opens or reconnects a saved online Host/Guest match's Room (synchronously hydrating seat
+   * ownership so local-turn/POV checks are accurate immediately while the relay connects).
+   */
+  proto.openSavedOnlineRoom = function(save, opts = {}) {
+    if (!save) return Promise.resolve(false);
+    const type = save.matchType;
+    if (type !== 'Host' && type !== 'Guest') return Promise.resolve(false);
+
+    const gid = opts.gameId || save.game || this.getActiveGameId();
+    const code = String(save.roomCode || '').trim().toUpperCase();
+    const mName = save.matchName || save.name || '';
+    const roster = save.rosterMeta || {};
+    const openCanvas = !!opts.openCanvas;
+    const origin = opts.origin || 'btn-nav-menu';
+
+    if (type === 'Host') {
+      const alreadyHosting = (this.role === 'host' && code && this.roomCode === code && (this.transport?.connected || this._openingRoomCode === code));
+      if (!alreadyHosting) {
+        const myId = this.getDevicePeerId?.() || this.myPeerId;
+        this.role = 'host';
+        this.roomGameId = gid;
+        this.roomCode = code;
+        this.matchName = mName;
+        this.hostPeerId = myId;
+        this.roomLocked = true;
+        this.matchStarted = true;
+        this._openingRoomCode = code || '__pending__';
+        this.hydrateSavedRoster?.({
+          hostPeerId: myId,
+          seatOwners: roster.seatOwners || save.seatOwners || [],
+          roomSeats: roster.roomSeats || save.roomSeats || [],
+          peers: roster.peers || save.peers || [],
+          matchStarted: true
+        });
+        if (!this.seatOwners?.length) {
+          this._assignDefaultSeats?.(save.playerCount || 1);
+          this._syncLockedRoomSeats?.();
+        }
+        const hostPromise = this.hostRoom(code || null, {
+          gameId: gid,
+          matchName: mName,
+          matchStarted: true,
+          roomLocked: true,
+          seatOwners: roster.seatOwners || save.seatOwners,
+          roomSeats: roster.roomSeats || save.roomSeats,
+          peers: roster.peers || save.peers,
+          localPlayerCount: save.playerCount || 1
+        }).then((res) => {
+          this._openingRoomCode = '';
+          if (this.role === 'host') {
+            if (!this.seatOwners?.length) {
+              this._assignDefaultSeats?.(save.playerCount || 1);
+              this._syncLockedRoomSeats?.();
+            }
+            this._broadcastRoster?.();
+            if (opts.autoSyncOnConnect && this.getActiveGameAdapter(gid).isMatchStarted()) {
+              this.syncFullState?.('MATCH_RESUME');
+            }
+          }
+          return res;
+        }).catch(() => {
+          this._openingRoomCode = '';
+          return false;
+        });
+        if (openCanvas && global.RoomStatCanvas?.open) {
+          global.RoomStatCanvas.open({ origin, mode: 'saved_reentry', savedMatch: save });
+        }
+        return hostPromise;
+      }
+
+      if (opts.autoSyncOnConnect) {
+        setTimeout(() => {
+          if (this.role === 'host' && this.getActiveGameAdapter(gid).isMatchStarted()) {
+            this.syncFullState?.('MATCH_RESUME');
+          }
+        }, 200);
+      }
+      if (openCanvas && global.RoomStatCanvas?.open) {
+        global.RoomStatCanvas.open({ origin, mode: 'saved_reentry', savedMatch: save });
+      }
+      return Promise.resolve(true);
+    }
+
+    // Guest saved online match
+    if (!code) {
+      global.GameState?.showToast?.('⚠️ Online P2P room unavailable for this Guest save.');
+      return Promise.resolve(false);
+    }
+    const alreadyInRoom = (this.role === 'guest' && this.roomCode === code && (this.isConnected?.() || this.searchingCode === code || this.transport?.connected));
+    if (!alreadyInRoom) {
+      this.roomGameId = gid;
+      this.matchName = mName;
+      this.roomCode = code;
+      this.role = 'guest';
+      this.hostOnline = false;
+      this.matchStarted = true;
+      this._awaitingEnterMatch = true;
+      this.hydrateSavedRoster?.({
+        hostPeerId: roster.hostPeerId || null,
+        seatOwners: roster.seatOwners || save.seatOwners || [],
+        roomSeats: roster.roomSeats || save.roomSeats || [],
+        peers: roster.peers || save.peers || [],
+        matchStarted: true
+      });
+      const localCount = this.getActiveGameAdapter(gid)?.getLocalPlayerCount?.() || save.playerCount || 1;
+      this.joinRoom(code, { gameId: gid, keepSearching: true, localPlayerCount: localCount }).catch(() => {});
+    }
+    if (openCanvas && global.RoomStatCanvas?.open) {
+      global.RoomStatCanvas.open({ origin, mode: 'saved_reentry', savedMatch: save });
+    }
+    return Promise.resolve(true);
+  };
 })(typeof window !== 'undefined' ? window : this);

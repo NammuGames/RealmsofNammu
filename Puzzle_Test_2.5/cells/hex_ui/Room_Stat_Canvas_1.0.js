@@ -266,15 +266,18 @@
         return;
       }
       const wasReentry = this.isSavedReentryMode();
+      if (wasReentry) {
+        this.close({ returnToMenu: true, returnToPage: 'Lobby' });
+        return;
+      }
       const net = global.NetworkP2PManager;
       const gid = this.getActiveGameId();
       if (net) {
         if (net.role === 'host') net.closeRoomAndSave?.();
-        else if (wasReentry || net.role === 'guest' || net.searchingCode) net.leaveRoom?.();
+        else if (net.role === 'guest' || net.searchingCode) net.leaveRoom?.();
       }
       if (gid === 'puzzle' && global.GameSettingsCanvas) {
         global.GameSettingsCanvas.config.lobbyMode = 'Local';
-        if (wasReentry) global.GameSettingsCanvas.selectedSavedMatchId = null;
       }
       this.savedMatch = null;
       this.mode = 'lobby';
@@ -282,7 +285,6 @@
     }
 
     onLeavePressed() {
-      const wasReentry = this.isSavedReentryMode();
       const net = global.NetworkP2PManager;
       const gid = this.getActiveGameId();
       if (net) {
@@ -291,7 +293,6 @@
       }
       if (gid === 'puzzle' && global.GameSettingsCanvas) {
         global.GameSettingsCanvas.config.lobbyMode = 'Local';
-        if (wasReentry) global.GameSettingsCanvas.selectedSavedMatchId = null;
       }
       this.savedMatch = null;
       this.mode = 'lobby';

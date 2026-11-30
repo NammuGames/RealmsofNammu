@@ -294,75 +294,16 @@
       return;
     }
 
-    if (type === 'Host') {
+    if (type === 'Host' || type === 'Guest') {
       this.clearArmedDraft();
       this.selectedSavedMatchId = save.id;
       mc?.setSelectedMatchId?.(save.id, 'puzzle');
-      const roster = save.rosterMeta || {};
-      const hostAndOpenRoom = async () => {
-        if (net) {
-          net.hydrateSavedRoster?.({
-            hostPeerId: net.getDevicePeerId?.() || net.myPeerId,
-            seatOwners: roster.seatOwners || save.seatOwners || [],
-            roomSeats: roster.roomSeats || save.roomSeats || [],
-            peers: roster.peers || save.peers || [],
-            matchStarted: true
-          });
-          try {
-            await net.hostRoom(save.roomCode || null, {
-              matchName: save.matchName || save.name || '',
-              matchStarted: true,
-              roomLocked: true,
-              seatOwners: roster.seatOwners || save.seatOwners,
-              roomSeats: roster.roomSeats || save.roomSeats,
-              peers: roster.peers || save.peers,
-              localPlayerCount: save.playerCount || 1
-            });
-          } catch {}
-          if (net.role === 'host') {
-            if (!net.seatOwners?.length) {
-              net._assignDefaultSeats?.(save.playerCount || 1);
-              net._syncLockedRoomSeats?.();
-            }
-            net._broadcastRoster?.();
-          }
-        }
-        if (global.RoomStatCanvas?.open) {
-          global.RoomStatCanvas.open({ origin: originNode || 'btn-nav-menu', mode: 'saved_reentry', savedMatch: save });
-        }
-      };
-      hostAndOpenRoom();
-      return;
-    }
-
-    // Guest save: hydrate saved roster immediately, connect to roomCode, open RoomStatCanvas
-    if (type === 'Guest') {
-      this.clearArmedDraft();
-      this.selectedSavedMatchId = save.id;
-      mc?.setSelectedMatchId?.(save.id, 'puzzle');
-      const code = String(save.roomCode || '').trim().toUpperCase();
-      if (!net || !code) {
-        global.GameState?.showToast?.('⚠️ Online P2P room unavailable for this Guest save.');
-        return;
-      }
-      const roster = save.rosterMeta || {};
-      net.matchName = save.matchName || save.name || '';
-      net.roomCode = code;
-      net.role = 'guest';
-      net.hostOnline = false;
-      net.matchStarted = true;
-      net._awaitingEnterMatch = true;
-      net.hydrateSavedRoster?.({
-        hostPeerId: roster.hostPeerId || null,
-        seatOwners: roster.seatOwners || save.seatOwners || [],
-        roomSeats: roster.roomSeats || save.roomSeats || [],
-        peers: roster.peers || save.peers || [],
-        matchStarted: true
-      });
-      net.joinRoom(code, { keepSearching: true, localPlayerCount: this.config.playerCount || 1 }).catch(() => {});
-      if (global.RoomStatCanvas?.open) {
+      if (net?.openSavedOnlineRoom) {
+        net.openSavedOnlineRoom(save, { gameId: 'puzzle', openCanvas: true, origin: originNode || 'btn-nav-menu' });
+      } else if (global.RoomStatCanvas?.open) {
         global.RoomStatCanvas.open({ origin: originNode || 'btn-nav-menu', mode: 'saved_reentry', savedMatch: save });
       }
+      return;
     }
   };
 
@@ -397,8 +338,11 @@
       if (armedSave.matchType === 'Host') {
         this.clearArmedDraft();
         this.isMatchActive = true;
+        if (net?.openSavedOnlineRoom) {
+          net.openSavedOnlineRoom(armedSave, { gameId: 'puzzle', openCanvas: false, autoSyncOnConnect: true });
+        }
         mc?.restorePuzzleState?.(armedSave);
-        if (net?.role === 'host') {
+        if (!net?.openSavedOnlineRoom && net?.role === 'host') {
           if (!net.seatOwners?.length) {
             net._assignDefaultSeats?.(armedSave.playerCount || global.GameState?.playerCount || 1);
             net._syncLockedRoomSeats?.();

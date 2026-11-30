@@ -184,10 +184,16 @@
     const isStartedSave = !!armedSave;
     const ro = this.isMatchReadOnly();
     const isHosting = !isStartedSave && net?.role === 'host';
+    const isOnlineSave = !!(isStartedSave && (armedSave.matchType === 'Host' || (armedSave.matchType === 'Guest' && armedSave.roomCode)));
     const savedRoster = (isStartedSave && (Array.isArray(armedSave.roster) ? armedSave.roster : armedSave.snapshot?.roster)) || null;
     const activeCount = isStartedSave
       ? (savedRoster ? savedRoster.filter(s => s?.active).length : (armedSave.playerCount || nyx.getActiveRoster().length))
       : nyx.getActiveRoster().length;
+    const saveCode = isOnlineSave ? String(armedSave.roomCode || (net?.role !== 'offline' ? net?.roomCode : '') || '----').toUpperCase() : '';
+    const isInSavedRoom = !!(isOnlineSave && net && net.role !== 'offline' && String(net.roomCode || '').toUpperCase() === saveCode);
+    const savedRoomCount = isInSavedRoom
+      ? (net.getRoomSeats?.().filter(s => s?.active !== false).length || activeCount)
+      : (armedSave?.rosterMeta?.roomSeats?.filter?.(s => s?.active !== false)?.length || activeCount);
     const hasDupes = !ro && nyx.hasDuplicateActiveColors();
     const pendingName = String(nyx.config?.pendingMatchName || (isHosting ? net.matchName : '') || '').trim();
     const topLeftTitle = armed ? (armed.matchName || armed.name) : (pendingName || 'Select Match');
@@ -220,7 +226,18 @@
         }
       },
       isStartedSave
-        ? { type: 'base', id: 'lobby-host', title: 'Host', color: '#953ffd', ghost: true, isReadOnly: true }
+        ? (isOnlineSave
+            ? {
+                type: 'preset_name', id: 'lobby-room-open',
+                title: `Room ${saveCode}`,
+                categoryIndexText: `${savedRoomCount}/6`,
+                color: '#10f000',
+                onClick: () => {
+                  if (!net?.openSavedOnlineRoom) { global.AudioSynth?.playCancel?.(); return; }
+                  net.openSavedOnlineRoom(armedSave, { gameId: 'nyx_nox_nott', openCanvas: true, origin: 'nyx-pod-lobby-room-open' });
+                }
+              }
+            : { type: 'base', id: 'lobby-host', title: 'Host', color: '#953ffd', ghost: true, isReadOnly: true })
         : (isHosting
             ? {
                 type: 'preset_name', id: 'lobby-room-open',
@@ -398,43 +415,12 @@
             self.popColumn();
             return;
           }
-          if (mType === 'Host' && net) {
-            const roster = m.rosterMeta || {};
-            net.hydrateSavedRoster?.({
-              hostPeerId: net.getDevicePeerId?.() || net.myPeerId,
-              seatOwners: roster.seatOwners || m.seatOwners || [],
-              roomSeats: roster.roomSeats || m.roomSeats || [],
-              peers: roster.peers || m.peers || [],
-              matchStarted: true
-            });
-            net.hostRoom(m.roomCode || null, {
-              gameId: 'nyx_nox_nott', matchName: mName, matchStarted: true, roomLocked: true,
-              seatOwners: roster.seatOwners || m.seatOwners,
-              roomSeats: roster.roomSeats || m.roomSeats,
-              peers: roster.peers || m.peers,
-              localPlayerCount: m.playerCount || 2
-            }).catch(() => {});
-            global.RoomStatCanvas?.open?.({ origin: 'nyx-pod-match-reentry', mode: 'saved_reentry', savedMatch: m });
-            return;
-          }
-          if (mType === 'Guest' && net && m.roomCode) {
-            const roster = m.rosterMeta || {};
-            net.roomGameId = 'nyx_nox_nott';
-            net.matchName = mName;
-            net.roomCode = String(m.roomCode).toUpperCase();
-            net.role = 'guest';
-            net.hostOnline = false;
-            net.matchStarted = true;
-            net._awaitingEnterMatch = true;
-            net.hydrateSavedRoster?.({
-              hostPeerId: roster.hostPeerId || null,
-              seatOwners: roster.seatOwners || m.seatOwners || [],
-              roomSeats: roster.roomSeats || m.roomSeats || [],
-              peers: roster.peers || m.peers || [],
-              matchStarted: true
-            });
-            net.joinRoom(net.roomCode, { gameId: 'nyx_nox_nott', keepSearching: true, localPlayerCount: nyx.getActiveRoster().length }).catch(() => {});
-            global.RoomStatCanvas?.open?.({ origin: 'nyx-pod-match-reentry', mode: 'saved_reentry', savedMatch: m });
+          if ((mType === 'Host' || (mType === 'Guest' && m.roomCode)) && net) {
+            if (net.openSavedOnlineRoom) {
+              net.openSavedOnlineRoom(m, { gameId: 'nyx_nox_nott', openCanvas: true, origin: 'nyx-pod-match-reentry' });
+            } else {
+              global.RoomStatCanvas?.open?.({ origin: 'nyx-pod-match-reentry', mode: 'saved_reentry', savedMatch: m });
+            }
             return;
           }
           if (net && net.role !== 'offline') net.leaveRoom?.();
@@ -715,9 +701,12 @@
     nyx._namesLockedInMatch = true;
     this._armedMatchId = save.id;
     this._capCycleIdx = 0;
+    if (save.matchType === 'Host' && net?.openSavedOnlineRoom) {
+      net.openSavedOnlineRoom(save, { gameId: 'nyx_nox_nott', openCanvas: false, autoSyncOnConnect: true });
+    }
     this.closeSetupMenu();
     global.NyxRenderer?.startMatch?.(nyx.boardRadius || 6);
-    if (save.matchType === 'Host' && net?.role === 'host') {
+    if (save.matchType === 'Host' && !net?.openSavedOnlineRoom && net?.role === 'host') {
       setTimeout(() => net.syncFullState?.('MATCH_RESUME'), 200);
     } else if (save.matchType === 'Guest' && net?.role === 'guest') {
       net.requestLogCatchUp?.();

@@ -136,6 +136,23 @@
 
     if (isStartedSave) {
       const pCount = armedSave.playerCount || 1;
+      const isOnlineSave = (armedSave.matchType === 'Host' || (armedSave.matchType === 'Guest' && !!armedSave.roomCode));
+      const saveCode = String(armedSave.roomCode || (net?.role !== 'offline' ? net?.roomCode : '') || '----').toUpperCase();
+      const isInThisRoom = !!(isOnlineSave && net && net.role !== 'offline' && String(net.roomCode || '').toUpperCase() === saveCode);
+      const roomSeatCount = isInThisRoom
+        ? (net.getRoomSeats?.().filter(s => s && s.active !== false).length || pCount)
+        : (armedSave.rosterMeta?.roomSeats?.filter?.(s => s && s.active !== false)?.length || pCount);
+      const hostOrRoomPod = isOnlineSave
+        ? {
+            type: 'preset_name', id: 'mp-open-room',
+            title: `Room ${saveCode}`, categoryIndexText: `${roomSeatCount}/6`,
+            color: '#10f000', isDoubleBorder: false,
+            onClick: () => {
+              if (!net?.openSavedOnlineRoom) { global.GameState?.showToast?.('⚠️ Online P2P only active inside Nammu Hub.'); return; }
+              net.openSavedOnlineRoom(armedSave, { gameId: 'puzzle', openCanvas: true, origin: 'pod-preset-mp-open-room' });
+            }
+          }
+        : { type: 'base', id: 'mp-host', title: 'Host', color: '#953ffd', ghost: true, isReadOnly: true };
       const items = [
         topMatchBtn,
         {
@@ -148,7 +165,7 @@
             self.pushColumn('Local Players', () => self.renderLocalPlayersColumn());
           }
         },
-        { type: 'base', id: 'mp-host', title: 'Host', color: '#953ffd', ghost: true, isReadOnly: true },
+        hostOrRoomPod,
         { type: 'base', id: 'mp-join', title: 'Join', color: '#953ffd', ghost: true, isReadOnly: true }
       ];
 

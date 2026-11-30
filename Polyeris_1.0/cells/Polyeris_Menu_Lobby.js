@@ -137,10 +137,16 @@
     const isStartedSave = !!armedSave;
     const ro = this.isMatchReadOnly();
     const isHosting = !isStartedSave && net?.role === 'host';
+    const isOnlineSave = !!(isStartedSave && (armedSave.matchType === 'Host' || (armedSave.matchType === 'Guest' && armedSave.roomCode)));
     const savedRoster = (isStartedSave && (Array.isArray(armedSave.roster) ? armedSave.roster : armedSave.snapshot?.roster)) || null;
     const activeCount = isStartedSave
       ? (savedRoster ? savedRoster.filter(s => s?.active).length : (armedSave.playerCount || st.getActiveRoster().length))
       : st.getActiveRoster().length;
+    const saveCode = isOnlineSave ? String(armedSave.roomCode || (net?.role !== 'offline' ? net?.roomCode : '') || '----').toUpperCase() : '';
+    const isInSavedRoom = !!(isOnlineSave && net && net.role !== 'offline' && String(net.roomCode || '').toUpperCase() === saveCode);
+    const savedRoomCount = isInSavedRoom
+      ? (net.getRoomSeats?.().filter(s => s?.active !== false).length || activeCount)
+      : (armedSave?.rosterMeta?.roomSeats?.filter?.(s => s?.active !== false)?.length || activeCount);
     const hasDupes = !ro && st.hasDuplicateActiveColors();
     const pendingName = String(st.config?.pendingMatchName || (isHosting ? net.matchName : '') || '').trim();
     const topLeftTitle = armed ? (armed.matchName || armed.name) : (pendingName || 'Select Match');
@@ -173,7 +179,18 @@
         }
       },
       isStartedSave
-        ? { type: 'base', id: 'lobby-host', title: 'Host', color: '#953ffd', ghost: true, isReadOnly: true }
+        ? (isOnlineSave
+            ? {
+                type: 'preset_name', id: 'lobby-room-open',
+                title: `Room ${saveCode}`,
+                categoryIndexText: `${savedRoomCount}/6`,
+                color: '#10f000',
+                onClick: () => {
+                  if (!net?.openSavedOnlineRoom) { global.AudioSynth?.playCancel?.(); return; }
+                  net.openSavedOnlineRoom(armedSave, { gameId: 'polyeris', openCanvas: true, origin: 'polyeris-pod-lobby-room-open' });
+                }
+              }
+            : { type: 'base', id: 'lobby-host', title: 'Host', color: '#953ffd', ghost: true, isReadOnly: true })
         : (isHosting
             ? {
                 type: 'preset_name', id: 'lobby-room-open',
@@ -335,43 +352,12 @@
             self.popColumn();
             return;
           }
-          if (mType === 'Host' && net) {
-            const roster = m.rosterMeta || {};
-            net.hydrateSavedRoster?.({
-              hostPeerId: net.getDevicePeerId?.() || net.myPeerId,
-              seatOwners: roster.seatOwners || m.seatOwners || [],
-              roomSeats: roster.roomSeats || m.roomSeats || [],
-              peers: roster.peers || m.peers || [],
-              matchStarted: true
-            });
-            net.hostRoom(m.roomCode || null, {
-              gameId: 'polyeris', matchName: mName, matchStarted: true, roomLocked: true,
-              seatOwners: roster.seatOwners || m.seatOwners,
-              roomSeats: roster.roomSeats || m.roomSeats,
-              peers: roster.peers || m.peers,
-              localPlayerCount: m.playerCount || 2
-            }).catch(() => {});
-            global.RoomStatCanvas?.open?.({ origin: 'polyeris-pod-match-reentry', mode: 'saved_reentry', savedMatch: m });
-            return;
-          }
-          if (mType === 'Guest' && net && m.roomCode) {
-            const roster = m.rosterMeta || {};
-            net.roomGameId = 'polyeris';
-            net.matchName = mName;
-            net.roomCode = String(m.roomCode).toUpperCase();
-            net.role = 'guest';
-            net.hostOnline = false;
-            net.matchStarted = true;
-            net._awaitingEnterMatch = true;
-            net.hydrateSavedRoster?.({
-              hostPeerId: roster.hostPeerId || null,
-              seatOwners: roster.seatOwners || m.seatOwners || [],
-              roomSeats: roster.roomSeats || m.roomSeats || [],
-              peers: roster.peers || m.peers || [],
-              matchStarted: true
-            });
-            net.joinRoom(net.roomCode, { gameId: 'polyeris', keepSearching: true, localPlayerCount: st.getActiveRoster().length }).catch(() => {});
-            global.RoomStatCanvas?.open?.({ origin: 'polyeris-pod-match-reentry', mode: 'saved_reentry', savedMatch: m });
+          if ((mType === 'Host' || (mType === 'Guest' && m.roomCode)) && net) {
+            if (net.openSavedOnlineRoom) {
+              net.openSavedOnlineRoom(m, { gameId: 'polyeris', openCanvas: true, origin: 'polyeris-pod-match-reentry' });
+            } else {
+              global.RoomStatCanvas?.open?.({ origin: 'polyeris-pod-match-reentry', mode: 'saved_reentry', savedMatch: m });
+            }
             return;
           }
           if (net && net.role !== 'offline') net.leaveRoom?.();

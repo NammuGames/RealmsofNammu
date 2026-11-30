@@ -44,7 +44,7 @@
                 type: 'base', id: 'begin-match',
                 title: (isStartedSave || (st.gameStarted && !st.gameOver)) ? 'Enter Match' : 'Begin Match',
                 color: hasDupes ? '#ff9214' : '#10f000',
-                ghost: hasDupes,
+                ghost: hasDupes || (isStartedSave && armedSave?.matchType === 'Guest' && !guestCanEnter),
                 onClick: () => {
                   if (hasDupes) { global.AudioSynth?.playCancel?.(); return; }
                   if (st.gameStarted && !st.gameOver) self.closeSetupMenu();

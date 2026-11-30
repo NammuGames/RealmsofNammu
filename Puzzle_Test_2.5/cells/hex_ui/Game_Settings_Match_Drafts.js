@@ -81,6 +81,7 @@
     if (!draft || draft.matchType !== 'Draft') return false;
     this.selectedSavedMatchId = null;
     this.armedDraftId = draft.id;
+    this._namesLockedInMatch = false;
     global.MemoryCardManager?.setSelectedMatchId?.(draft.id, 'puzzle');
     this.config.pendingMatchName = draft.matchName || draft.name || '';
     this.config.playerCount = Math.max(1, Math.min(6, Number(draft.playerCount) || 1));
@@ -175,6 +176,15 @@
     const onConfirmName = (entered) => {
       const clean = String(entered || '').trim();
       if (!clean) return;
+      const net = global.NetworkP2PManager;
+      if (self.config) self.config.pendingRoomCode = null;
+      if (net && net.role !== 'offline' && !net._isMatchActive?.()) net.leaveRoom?.();
+      if (self.getArmedSavedMatch?.() || self._namesLockedInMatch) {
+        self.config.playerNames = ['', '', '', '', '', ''];
+        self.config.roomSeatNames = null;
+        self.config.playerCount = 1;
+        self._namesLockedInMatch = false;
+      }
       const m = wp.match || {};
       const cleanNames = Array.from({ length: 6 }, (_, i) => String(self.config.playerNames?.[i] || '').trim().slice(0, 12));
       const created = mc?.createDraft?.({
@@ -228,6 +238,9 @@
     const onConfirmCopy = (entered) => {
       const clean = String(entered || '').trim();
       if (!clean) return;
+      const net = global.NetworkP2PManager;
+      if (self.config) self.config.pendingRoomCode = null;
+      if (net && net.role !== 'offline' && !net._isMatchActive?.()) net.leaveRoom?.();
       const cloned = mc?.cloneMatchToDraft?.(sourceSave.id, clean);
       self._isMatchCopyMode = false;
       if (cloned) {
@@ -260,6 +273,8 @@
     const type = save.matchType || (save.isDraft ? 'Draft' : (save.lobbyMode === 'Online' ? (save.roleBadge === 'Host' ? 'Host' : 'Guest') : 'Local'));
 
     if (type === 'Draft') {
+      if (this.config) this.config.pendingRoomCode = null;
+      if (net && net.role !== 'offline' && !net._isMatchActive?.() && this.armedDraftId !== save.id) net.leaveRoom?.();
       this.armDraft(save);
       global.GameState?.showToast?.(`✦ Armed Draft "${save.matchName}"`);
       if (this.history?.length > 1) this.popColumn();
@@ -269,6 +284,7 @@
 
     if (type === 'Local') {
       this.clearArmedDraft();
+      if (this.config) this.config.pendingRoomCode = null;
       this.selectedSavedMatchId = save.id;
       mc?.setSelectedMatchId?.(save.id, 'puzzle');
       if (net && net.role !== 'offline') net.leaveRoom?.();

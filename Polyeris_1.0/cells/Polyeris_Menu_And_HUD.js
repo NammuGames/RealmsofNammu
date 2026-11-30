@@ -246,6 +246,7 @@
       this._hubConfirmOpen = false;
       this._rosterPickedUp = false;
       this.activePresetDraft = null;
+      this.clearPendingDeletions?.();
       this._closeTextPopupSilent?.();
       if (this.containerNode && this.engine?.studioOverlay === this.containerNode) {
         this.engine.setStudioOverlay(null);
@@ -260,6 +261,7 @@
 
     pushColumn(title, renderFn, metadata = {}, originNode = null) {
       if (!this.active || this.isAnimating()) return;
+      this.clearPendingDeletions?.();
       const cur = this.history[this.history.length - 1];
       if (cur && this.listTrait) {
         cur.scroll = this.listTrait.scrollOffset;
@@ -288,6 +290,7 @@
 
     popColumn(opts = {}) {
       if (!this.active || this.isAnimating()) return;
+      if (!opts.confirmed) this.clearPendingDeletions?.();
       const leaving = this.getCurrentPageTitle();
       if (leaving === 'Local Players') {
         this._rosterPickedUp = false;
@@ -389,7 +392,8 @@
         mc?.setSelectedMatchId?.(saveOrSnap.id, 'polyeris');
       }
       if (saveOrSnap?.turnLog && global.NetTurnLog) global.NetTurnLog.importState(saveOrSnap.turnLog);
-      st.config.pendingMatchName = st.matchName || saveOrSnap?.matchName || '';
+      if (st.config) { st.config.pendingMatchName = ''; st.config.pendingRoomCode = ''; }
+      st._namesLockedInMatch = true;
       this.closeSetupMenu();
       ren?.clearSelection?.();
       ren?.invalidateBackground?.();
@@ -433,7 +437,8 @@
       else global.NetTurnLog?.reset?.(save.id, 'polyeris');
       mc?.setActiveMatchId?.(save.id, 'polyeris');
       mc?.setSelectedMatchId?.(save.id, 'polyeris');
-      st.config.pendingMatchName = save.matchName || save.name || '';
+      if (st.config) { st.config.pendingMatchName = ''; st.config.pendingRoomCode = ''; }
+      st._namesLockedInMatch = true;
       this._armedMatchId = save.id;
       this.closeSetupMenu();
       ren?.clearSelection?.();
@@ -519,6 +524,8 @@
 
       st.matchName = String(resolvedMatchName || '').trim() || 'Polyeris Match';
       st.config.pendingMatchName = '';
+      st.config.pendingRoomCode = '';
+      st._namesLockedInMatch = true;
       this._armedMatchId = null;
 
       if (net?.role === 'host' && net.isConnected()) {
@@ -756,6 +763,11 @@
       }
       if (this.getCurrentPageTitle() === 'Preset Settings' && this.activePresetDraft) {
         this.confirmPresetSettingsDraft?.();
+        return;
+      }
+      if (this.getCurrentPageTitle() === 'Matches') {
+        this.commitPendingDeletions?.();
+        this.popColumn({ confirmed: true });
         return;
       }
       if (this.history.length > 1) { this.popColumn(); return; }

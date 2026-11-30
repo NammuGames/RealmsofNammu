@@ -77,6 +77,7 @@
       this.presets = makeDefaultPresets();
       this.activePresetIndex = 0;
       this.roster = makeDefaultRoster();
+      this._namesLockedInMatch = false;
 
       this.config = {
         playerCount: 2,
@@ -85,7 +86,8 @@
         winLength: 5,
         openingRadius: 2,
         boardRadius: 6,
-        pendingMatchName: ''
+        pendingMatchName: '',
+        pendingRoomCode: ''
       };
       this.syncConfigFromRoster();
       this.effectiveCaptureTarget = this.getEffectiveCaptureTarget();
@@ -171,6 +173,12 @@
     // =========================================================================
     // 6-SLOT ROSTER MANAGEMENT (MIN 2 ACTIVE, SWAP-ONLY REORDER, DUPLICATE CHECK)
     // =========================================================================
+
+    resetRoster() {
+      this.roster = makeDefaultRoster();
+      this._namesLockedInMatch = false;
+      this.syncConfigFromRoster();
+    }
 
     getActiveRoster() {
       return this.roster.filter(s => s && s.active);

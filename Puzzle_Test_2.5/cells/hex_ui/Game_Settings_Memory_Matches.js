@@ -160,12 +160,15 @@
             self._pendingDeleteCommit = (ids) => {
               const prevDraftId = self.armedDraftId || null;
               const prevSaveId = self.selectedSavedMatchId || null;
+              const prevLocked = !!self._namesLockedInMatch;
               const deletedCodes = new Set();
+              const deletedNames = new Set();
               let deletedArmed = false;
               let count = 0;
 
               ids.forEach(id => {
                 const entry = mc?.getSaveById?.(id);
+                if (entry?.matchName || entry?.name) deletedNames.add(String(entry.matchName || entry.name).trim());
                 if (entry?.roomCode) deletedCodes.add(String(entry.roomCode).toUpperCase());
                 if (id === prevDraftId || id === prevSaveId) deletedArmed = true;
                 mc?.deleteSavedMatch?.(id);
@@ -173,22 +176,31 @@
               });
 
               const noSavesLeft = !(mc?.listSaves?.()?.length);
-              if (deletedArmed || noSavesLeft) {
+              const curPendName = String(self.config?.pendingMatchName || '').trim();
+              const curPendCode = String(self.config?.pendingRoomCode || '').toUpperCase();
+              if (deletedArmed || noSavesLeft || (curPendName && deletedNames.has(curPendName))) {
                 self.selectedSavedMatchId = null;
                 self.clearArmedDraft?.();
                 if (self.config) {
                   self.config.pendingMatchName = null;
                   self.config.pendingRoomCode = null;
                   self.config.lobbyMode = 'Local';
+                  if (deletedArmed || noSavesLeft || prevLocked) {
+                    self.config.playerNames = ['', '', '', '', '', ''];
+                    self.config.roomSeatNames = null;
+                    self.config.playerCount = 1;
+                    self._namesLockedInMatch = false;
+                  }
                 }
+              } else if (curPendCode && deletedCodes.has(curPendCode)) {
+                if (self.config) self.config.pendingRoomCode = null;
               }
 
               const net = global.NetworkP2PManager;
               const liveCode = String(net?.roomCode || '').toUpperCase();
-              if (net && net.role !== 'offline' && (deletedCodes.has(liveCode) || deletedArmed || noSavesLeft)) {
+              if (net && net.role !== 'offline' && (deletedCodes.has(liveCode) || deletedArmed || noSavesLeft || (net.matchName && deletedNames.has(String(net.matchName).trim())))) {
                 net.matchName = '';
-                if (net.role === 'host') net.closeRoomAndSave?.();
-                else net.leaveRoom?.();
+                net.leaveRoom?.();
               }
 
               if (count > 0) global.GameState?.showToast?.(`🗑 Removed ${count} Match${count > 1 ? 'es' : ''}`);

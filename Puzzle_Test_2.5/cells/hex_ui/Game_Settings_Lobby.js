@@ -275,6 +275,7 @@
               originNode: leftPod,
               onConfirm: (entered) => {
                 self.config.playerNames[idx] = String(entered || '').trim().slice(0, 12);
+                self._namesLockedInMatch = false;
                 self.buildScene();
                 global.UIDeckSync?.syncMaterialsTrayWithGameState?.();
               }

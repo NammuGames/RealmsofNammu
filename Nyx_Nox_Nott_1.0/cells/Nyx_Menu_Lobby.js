@@ -17,10 +17,39 @@
     : (global.NyxMenuAndHUD ? Object.getPrototypeOf(global.NyxMenuAndHUD) : null);
   if (!Proto) return;
 
-  // Hook popColumn to restore unconfirmed roster edits if user backs out via Return with duplicates
+  Proto.clearPendingDeletions = function() {
+    this._pendingDeleteIds?.clear?.();
+    this._pendingDeleteCommit = null;
+    this._matchDeleteMode = false;
+    this._matchCopyMode = false;
+  };
+
+  Proto.commitPendingDeletions = function() {
+    const hasIds = this._pendingDeleteIds && this._pendingDeleteIds.size > 0;
+    const fn = this._pendingDeleteCommit;
+    if (hasIds && typeof fn === 'function') {
+      const ids = new Set(this._pendingDeleteIds);
+      this.clearPendingDeletions();
+      fn(ids);
+      return true;
+    }
+    this.clearPendingDeletions();
+    return false;
+  };
+
+  // Hook pushColumn, popColumn, closeSetupMenu & handleSidebarConfirm for Matches deletion safety net
+  const origPush = Proto.pushColumn;
+  if (typeof origPush === 'function') {
+    Proto.pushColumn = function(...args) { this.clearPendingDeletions?.(); return origPush.apply(this, args); };
+  }
+  const origCloseMenu = Proto.closeSetupMenu;
+  if (typeof origCloseMenu === 'function') {
+    Proto.closeSetupMenu = function(...args) { this.clearPendingDeletions?.(); return origCloseMenu.apply(this, args); };
+  }
   const origPop = Proto.popColumn;
   if (typeof origPop === 'function') {
     Proto.popColumn = function(opts = {}) {
+      if (!opts.confirmed) this.clearPendingDeletions?.();
       const leavingTitle = this.getCurrentPageTitle?.();
       if (leavingTitle === 'Local Players') this._rosterPickedUp = false;
       if (leavingTitle === 'Local Players' && !opts.confirmed && this._rosterBackup && global.NyxState) {
@@ -36,19 +65,26 @@
     };
   }
 
-  // Override handleSidebarConfirm cleanly for Local Players so confirmed flag is passed
   const origConfirm = Proto.handleSidebarConfirm;
   if (typeof origConfirm === 'function') {
     Proto.handleSidebarConfirm = function() {
-      if (this.active && !this._hubConfirmOpen && !this._textPopup && this.getCurrentPageTitle?.() === 'Local Players') {
-        if (!this.isMatchReadOnly?.() && global.NyxState?.hasDuplicateActiveColors?.()) {
-          global.AudioSynth?.playCancel?.();
+      if (this.active && !this._hubConfirmOpen && !this._textPopup) {
+        const title = this.getCurrentPageTitle?.();
+        if (title === 'Local Players') {
+          if (!this.isMatchReadOnly?.() && global.NyxState?.hasDuplicateActiveColors?.()) {
+            global.AudioSynth?.playCancel?.();
+            return;
+          }
+          this._rosterPickedUp = false;
+          this._rosterBackup = null;
+          this.popColumn({ confirmed: true });
           return;
         }
-        this._rosterPickedUp = false;
-        this._rosterBackup = null;
-        this.popColumn({ confirmed: true });
-        return;
+        if (title === 'Matches') {
+          this.commitPendingDeletions?.();
+          this.popColumn({ confirmed: true });
+          return;
+        }
       }
       return origConfirm.call(this);
     };
@@ -76,8 +112,9 @@
     const m = getNyxMatchList(this).find(x => x.id === cachedId) || null;
     if (!m) { mc.setSelectedMatchId?.(null, 'nyx_nox_nott'); return null; }
     this._armedMatchId = m.id;
-    if (nyx?.config) nyx.config.pendingMatchName = m.matchName || m.name || '';
+    if (nyx?.config) nyx.config.pendingMatchName = (m.matchType === 'Draft') ? (m.matchName || m.name || '') : '';
     if (nyx && m.matchType === 'Draft') {
+      nyx._namesLockedInMatch = false;
       if (Array.isArray(m.roster) && m.roster.length === 6) {
         nyx.roster = JSON.parse(JSON.stringify(m.roster));
         nyx.syncConfigFromRoster();
@@ -224,6 +261,8 @@
     const nyx = global.NyxState;
     const mc = global.MemoryCardManager;
     const list = getNyxMatchList(this);
+    const pendingDel = self._pendingDeleteIds || (self._pendingDeleteIds = new Set());
+    const visibleList = list.filter(m => !pendingDel.has(m.id));
     const isDelete = !!this._matchDeleteMode;
     const isCopy = !isDelete && !!this._matchCopyMode;
 
@@ -238,6 +277,10 @@
             title: 'New Match Name',
             initialValue: '',
             onConfirm: (entered) => {
+              const net = global.NetworkP2PManager;
+              if (nyx.config) nyx.config.pendingRoomCode = '';
+              if (net && net.role !== 'offline' && !net._isMatchActive?.()) net.leaveRoom?.();
+              if (self.getArmedSavedMatch?.() || nyx._namesLockedInMatch) nyx.resetRoster?.();
               const curPreset = nyx.getActivePreset();
               const draft = mc?.createDraft ? mc.createDraft({
                 game: 'nyx_nox_nott', name: entered, playerCount: nyx.getActiveRoster().length,
@@ -257,7 +300,7 @@
       }
     ];
 
-    list.forEach((m, idx) => {
+    visibleList.forEach((m, idx) => {
       const mName = m.matchName || m.name || `Match ${idx + 1}`;
       const isArmed = (m.id === self._armedMatchId);
       let col = '#3d6eff';
@@ -272,13 +315,39 @@
         color: col, isDoubleBorder: isDouble,
         onClick: () => {
           if (isDelete) {
-            mc?.deleteSavedMatch?.(m.id, 'nyx_nox_nott');
-            if (self._armedMatchId === m.id) {
-              self._armedMatchId = null;
-              mc?.setSelectedMatchId?.(null, 'nyx_nox_nott');
-              nyx.config.pendingMatchName = '';
-            }
-            if (getNyxMatchList(self).length === 0) self._matchDeleteMode = false;
+            pendingDel.add(m.id);
+            self._pendingDeleteCommit = (ids) => {
+              const prevArmedId = self._armedMatchId || null;
+              const prevLocked = !!nyx._namesLockedInMatch;
+              const deletedNames = new Set(), deletedCodes = new Set();
+              let deletedArmed = false;
+              ids.forEach(id => {
+                const entry = mc?.getSaveById?.(id, 'nyx_nox_nott');
+                if (entry?.matchName || entry?.name) deletedNames.add(String(entry.matchName || entry.name).trim());
+                if (entry?.roomCode) deletedCodes.add(String(entry.roomCode).toUpperCase());
+                if (id === prevArmedId) deletedArmed = true;
+                mc?.deleteSavedMatch?.(id, 'nyx_nox_nott');
+              });
+              const noSaves = !(mc?.listSaves?.('nyx_nox_nott')?.length);
+              const curPendName = String(nyx.config?.pendingMatchName || '').trim();
+              const curPendCode = String(nyx.config?.pendingRoomCode || '').toUpperCase();
+              if (deletedArmed || noSaves || (curPendName && deletedNames.has(curPendName))) {
+                self._armedMatchId = null;
+                mc?.setSelectedMatchId?.(null, 'nyx_nox_nott');
+                nyx.matchName = '';
+                if (nyx.config) { nyx.config.pendingMatchName = ''; nyx.config.pendingRoomCode = ''; }
+                if (deletedArmed || prevLocked || noSaves) nyx.resetRoster?.();
+              } else if (curPendCode && deletedCodes.has(curPendCode)) {
+                nyx.config.pendingRoomCode = '';
+              }
+              const net = global.NetworkP2PManager;
+              const liveCode = String(net?.roomCode || '').toUpperCase();
+              if (net && net.role !== 'offline' && (deletedArmed || noSaves || deletedCodes.has(liveCode) || (net.matchName && deletedNames.has(String(net.matchName).trim())))) {
+                net.matchName = '';
+                net.leaveRoom?.();
+              }
+            };
+            if (visibleList.length <= 1) self._matchDeleteMode = false;
             global.AudioSynth?.playClick?.();
             self.buildScene();
             return;
@@ -289,23 +358,34 @@
               initialValue: `${mName} (Copy)`,
               onConfirm: (entered) => {
                 self._matchCopyMode = false;
+                const net = global.NetworkP2PManager;
+                if (nyx.config) nyx.config.pendingRoomCode = '';
+                if (net && net.role !== 'offline' && !net._isMatchActive?.()) net.leaveRoom?.();
                 const copy = mc?.cloneMatchToDraft?.(m.id, entered, 'nyx_nox_nott');
                 if (copy) {
                   self._armedMatchId = copy.id;
                   mc?.setSelectedMatchId?.(copy.id, 'nyx_nox_nott');
                   nyx.config.pendingMatchName = copy.matchName || copy.name;
+                  if (Array.isArray(copy.roster) && copy.roster.length === 6) {
+                    nyx.roster = JSON.parse(JSON.stringify(copy.roster));
+                    nyx.syncConfigFromRoster();
+                  }
+                  nyx._namesLockedInMatch = false;
                 }
                 self.popColumn();
               }
             });
             return;
           }
+          const net = global.NetworkP2PManager;
+          if (!isArmed && nyx.config) nyx.config.pendingRoomCode = '';
+          if (!isArmed && net && net.role !== 'offline' && !net._isMatchActive?.()) net.leaveRoom?.();
           self._armedMatchId = m.id;
           mc?.setSelectedMatchId?.(m.id, 'nyx_nox_nott');
-          nyx.config.pendingMatchName = mName;
           const mType = m.matchType || 'Draft';
-          const net = global.NetworkP2PManager;
+          nyx.config.pendingMatchName = (mType === 'Draft') ? mName : '';
           if (mType === 'Draft') {
+            nyx._namesLockedInMatch = false;
             if (Array.isArray(m.roster) && m.roster.length === 6) {
               nyx.roster = JSON.parse(JSON.stringify(m.roster));
               nyx.syncConfigFromRoster();
@@ -363,7 +443,7 @@
       });
     });
 
-    if (list.length > 0 || isCopy) {
+    if (visibleList.length > 0 || isCopy) {
       items.push({
         type: 'base', id: 'match-copy-btn',
         title: isCopy ? '✖ Cancel Copy' : 'Copy',
@@ -371,7 +451,7 @@
         onClick: () => { self._matchDeleteMode = false; self._matchCopyMode = !isCopy; self.buildScene(); }
       });
     }
-    if (list.length > 0 || isDelete) {
+    if (visibleList.length > 0 || isDelete) {
       items.push({
         type: 'base', id: 'match-quit-btn',
         title: isDelete ? '✖ Cancel Quit Match' : 'Quit Match',
@@ -439,6 +519,7 @@
             originNode: leftPod,
             onConfirm: (entered) => {
               slot.customName = String(entered || '').trim().slice(0, 12);
+              nyx._namesLockedInMatch = false;
             }
           });
         } : null,
@@ -582,6 +663,7 @@
       mc?.setSelectedMatchId?.(saveOrSnap.id, 'nyx_nox_nott');
     }
     if (saveOrSnap?.turnLog && global.NetTurnLog) global.NetTurnLog.importState(saveOrSnap.turnLog);
+    nyx._namesLockedInMatch = true;
     this.closeSetupMenu();
     if (!wasStarted) {
       global.NyxRenderer?.startMatch?.(nyx.boardRadius || 6);
@@ -620,7 +702,8 @@
     else global.NetTurnLog?.reset?.(save.id, 'nyx_nox_nott');
     mc?.setActiveMatchId?.(save.id, 'nyx_nox_nott');
     mc?.setSelectedMatchId?.(save.id, 'nyx_nox_nott');
-    nyx.config.pendingMatchName = save.matchName || save.name || '';
+    if (nyx.config) { nyx.config.pendingMatchName = ''; nyx.config.pendingRoomCode = ''; }
+    nyx._namesLockedInMatch = true;
     this._armedMatchId = save.id;
     this._capCycleIdx = 0;
     this.closeSetupMenu();
@@ -689,6 +772,8 @@
 
     nyx.matchName = String(resolvedMatchName || '').trim() || 'Nyx Match';
     nyx.config.pendingMatchName = '';
+    nyx.config.pendingRoomCode = '';
+    nyx._namesLockedInMatch = true;
     this._armedMatchId = null;
     this._capCycleIdx = 0;
     if (net?.role === 'host' && net.isConnected()) {

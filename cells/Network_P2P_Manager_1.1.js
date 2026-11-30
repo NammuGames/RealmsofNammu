@@ -230,8 +230,7 @@
     }
     await this._cleanupTransportOnly();
     this.role = 'offline';
-    this.roomCode = '';
-    this.roomGameId = null;
+    this.roomCode = ''; this.roomGameId = null; this.matchName = ''; this.hostPresetName = ''; this.hostMatchConfig = null;
     this.hostPeerId = null;
     this.hostOnline = false;
     this.roomLocked = false;

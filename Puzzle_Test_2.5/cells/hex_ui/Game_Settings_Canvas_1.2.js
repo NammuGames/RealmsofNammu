@@ -420,6 +420,7 @@
     if (mc) mc.activeMatchId = nextMatchId;
     this.config.pendingRoomCode = null;
     this.config.pendingMatchName = null;
+    this._namesLockedInMatch = true;
     this.clearArmedDraft?.();
     this.selectedSavedMatchId = nextMatchId;
     mc?.setSelectedMatchId?.(nextMatchId, 'puzzle');

@@ -148,8 +148,9 @@
       this.activePresetIndex = 0;
       this.activePresetId = this.presets[0].id;
       this.settings = Object.assign({}, this.presets[0].settings);
-      this.config = { pendingMatchName: '' };
+      this.config = { pendingMatchName: '', pendingRoomCode: '' };
       this.roster = createDefaultRoster();
+      this._namesLockedInMatch = false;
 
       this.tiles = new Map();
       this.zoneTiles = [[], [], [], [], [], []];
@@ -259,6 +260,11 @@
       this.settings[key] = value;
       const cur = this.getActivePreset();
       if (cur && !cur.isDefault) cur.settings[key] = value;
+    }
+
+    resetRoster() {
+      this.roster = createDefaultRoster();
+      this._namesLockedInMatch = false;
     }
 
     getActiveRoster() {

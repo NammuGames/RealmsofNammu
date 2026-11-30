@@ -57,6 +57,14 @@
         this.selectedSavedMatchId = null;
         mc?.setSelectedMatchId?.(null, 'puzzle');
       }
+      if (this.config) {
+        this.config.pendingMatchName = null;
+        this.config.pendingRoomCode = null;
+        this.config.playerNames = ['', '', '', '', '', ''];
+        this.config.roomSeatNames = null;
+        this.config.playerCount = 1;
+      }
+      this._namesLockedInMatch = false;
       if (net && net.role !== 'offline') {
         if (net.role === 'host') await net.closeRoomAndSave?.();
         else await net.leaveRoom?.();

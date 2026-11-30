@@ -38,6 +38,26 @@
     return menu._polyMatches;
   }
 
+  Proto.clearPendingDeletions = function() {
+    this._pendingDeleteIds?.clear?.();
+    this._pendingDeleteCommit = null;
+    this._matchDeleteMode = false;
+    this._matchCopyMode = false;
+  };
+
+  Proto.commitPendingDeletions = function() {
+    const hasIds = this._pendingDeleteIds && this._pendingDeleteIds.size > 0;
+    const fn = this._pendingDeleteCommit;
+    if (hasIds && typeof fn === 'function') {
+      const ids = new Set(this._pendingDeleteIds);
+      this.clearPendingDeletions();
+      fn(ids);
+      return true;
+    }
+    this.clearPendingDeletions();
+    return false;
+  };
+
   Proto.getArmedSavedMatch = function() {
     if (!this._armedMatchId) return null;
     const found = getPolyMatchList(this).find(m => m.id === this._armedMatchId) || null;
@@ -72,8 +92,9 @@
     const m = getPolyMatchList(this).find(x => x.id === cachedId) || null;
     if (!m) { mc.setSelectedMatchId?.(null, 'polyeris'); return null; }
     this._armedMatchId = m.id;
-    if (st?.config) st.config.pendingMatchName = m.matchName || m.name || '';
+    if (st?.config) st.config.pendingMatchName = (m.matchType === 'Draft') ? (m.matchName || m.name || '') : '';
     if (st && m.matchType === 'Draft') {
+      st._namesLockedInMatch = false;
       if (Array.isArray(m.roster) && m.roster.length === 6) st.roster = JSON.parse(JSON.stringify(m.roster));
       if (m.presetId) st.applyPreset?.(m.presetId);
       if (m.settings) st.settings = Object.assign({}, st.settings, m.settings);
@@ -190,6 +211,8 @@
     const st = global.PolyerisState;
     const mc = global.MemoryCardManager;
     const list = getPolyMatchList(this);
+    const pendingDel = self._pendingDeleteIds || (self._pendingDeleteIds = new Set());
+    const visibleList = list.filter(m => !pendingDel.has(m.id));
     const isDelete = !!this._matchDeleteMode;
     const isCopy = !isDelete && !!this._matchCopyMode;
 
@@ -203,6 +226,10 @@
           self.openTextPopup({
             title: 'New Match Name', initialValue: '',
             onConfirm: (entered) => {
+              const net = global.NetworkP2PManager;
+              if (st.config) st.config.pendingRoomCode = '';
+              if (net && net.role !== 'offline' && !net._isMatchActive?.()) net.leaveRoom?.();
+              if (self.getArmedSavedMatch?.() || st._namesLockedInMatch) st.resetRoster?.();
               const curPreset = st.getActivePreset();
               const draft = mc?.createDraft ? mc.createDraft({
                 game: 'polyeris', name: entered, playerCount: st.getActiveRoster().length,
@@ -221,7 +248,7 @@
       }
     ];
 
-    list.forEach((m, idx) => {
+    visibleList.forEach((m, idx) => {
       const mName = m.matchName || m.name || `Match ${idx + 1}`;
       const isArmed = (m.id === self._armedMatchId);
       let col = '#3d6eff', isDouble = false;
@@ -235,9 +262,39 @@
         color: col, isDoubleBorder: isDouble,
         onClick: () => {
           if (isDelete) {
-            mc?.deleteSavedMatch?.(m.id, 'polyeris');
-            if (self._armedMatchId === m.id) { self._armedMatchId = null; mc?.setSelectedMatchId?.(null, 'polyeris'); st.config.pendingMatchName = ''; }
-            if (getPolyMatchList(self).length === 0) self._matchDeleteMode = false;
+            pendingDel.add(m.id);
+            self._pendingDeleteCommit = (ids) => {
+              const prevArmedId = self._armedMatchId || null;
+              const prevLocked = !!st._namesLockedInMatch;
+              const deletedNames = new Set(), deletedCodes = new Set();
+              let deletedArmed = false;
+              ids.forEach(id => {
+                const entry = mc?.getSaveById?.(id, 'polyeris');
+                if (entry?.matchName || entry?.name) deletedNames.add(String(entry.matchName || entry.name).trim());
+                if (entry?.roomCode) deletedCodes.add(String(entry.roomCode).toUpperCase());
+                if (id === prevArmedId) deletedArmed = true;
+                mc?.deleteSavedMatch?.(id, 'polyeris');
+              });
+              const noSaves = !(mc?.listSaves?.('polyeris')?.length);
+              const curPendName = String(st.config?.pendingMatchName || '').trim();
+              const curPendCode = String(st.config?.pendingRoomCode || '').toUpperCase();
+              if (deletedArmed || noSaves || (curPendName && deletedNames.has(curPendName))) {
+                self._armedMatchId = null;
+                mc?.setSelectedMatchId?.(null, 'polyeris');
+                st.matchName = '';
+                if (st.config) { st.config.pendingMatchName = ''; st.config.pendingRoomCode = ''; }
+                if (deletedArmed || prevLocked || noSaves) st.resetRoster?.();
+              } else if (curPendCode && deletedCodes.has(curPendCode)) {
+                st.config.pendingRoomCode = '';
+              }
+              const net = global.NetworkP2PManager;
+              const liveCode = String(net?.roomCode || '').toUpperCase();
+              if (net && net.role !== 'offline' && (deletedArmed || noSaves || deletedCodes.has(liveCode) || (net.matchName && deletedNames.has(String(net.matchName).trim())))) {
+                net.matchName = '';
+                net.leaveRoom?.();
+              }
+            };
+            if (visibleList.length <= 1) self._matchDeleteMode = false;
             global.AudioSynth?.playClick?.();
             self.buildScene();
             return;
@@ -247,23 +304,31 @@
               title: 'Copy Match Name', initialValue: `${mName} (Copy)`,
               onConfirm: (entered) => {
                 self._matchCopyMode = false;
+                const net = global.NetworkP2PManager;
+                if (st.config) st.config.pendingRoomCode = '';
+                if (net && net.role !== 'offline' && !net._isMatchActive?.()) net.leaveRoom?.();
                 const copy = mc?.cloneMatchToDraft?.(m.id, entered, 'polyeris');
                 if (copy) {
                   self._armedMatchId = copy.id;
                   mc?.setSelectedMatchId?.(copy.id, 'polyeris');
                   st.config.pendingMatchName = copy.matchName || copy.name;
+                  if (Array.isArray(copy.roster) && copy.roster.length === 6) st.roster = JSON.parse(JSON.stringify(copy.roster));
+                  st._namesLockedInMatch = false;
                 }
                 self.popColumn();
               }
             });
             return;
           }
+          const net = global.NetworkP2PManager;
+          if (!isArmed && st.config) st.config.pendingRoomCode = '';
+          if (!isArmed && net && net.role !== 'offline' && !net._isMatchActive?.()) net.leaveRoom?.();
           self._armedMatchId = m.id;
           mc?.setSelectedMatchId?.(m.id, 'polyeris');
-          st.config.pendingMatchName = mName;
           const mType = m.matchType || 'Draft';
-          const net = global.NetworkP2PManager;
+          st.config.pendingMatchName = (mType === 'Draft') ? mName : '';
           if (mType === 'Draft') {
+            st._namesLockedInMatch = false;
             if (Array.isArray(m.roster) && m.roster.length === 6) st.roster = JSON.parse(JSON.stringify(m.roster));
             if (m.presetId) st.applyPreset?.(m.presetId);
             if (m.settings) st.settings = Object.assign({}, st.settings, m.settings);
@@ -315,13 +380,13 @@
       });
     });
 
-    if (list.length > 0 || isCopy) {
+    if (visibleList.length > 0 || isCopy) {
       items.push({
         type: 'base', id: 'match-copy-btn', title: isCopy ? '✖ Cancel Copy' : 'Copy', color: '#fff700',
         onClick: () => { self._matchDeleteMode = false; self._matchCopyMode = !isCopy; self.buildScene(); }
       });
     }
-    if (list.length > 0 || isDelete) {
+    if (visibleList.length > 0 || isDelete) {
       items.push({
         type: 'base', id: 'match-quit-btn', title: isDelete ? '✖ Cancel Quit Match' : 'Quit Match', color: '#ff3333',
         onClick: () => { self._matchCopyMode = false; self._matchDeleteMode = !isDelete; self.buildScene(); }
@@ -394,6 +459,7 @@
               const clean = String(entered || '').trim().slice(0, 12);
               slot.customName = clean;
               slot.name = clean || `Player ${idx + 1}`;
+              st._namesLockedInMatch = false;
             }
           });
         } : null,

@@ -416,6 +416,7 @@
         return String(fromP || fromSnap || '').trim().slice(0, 12);
       });
       if (restoredNames.some(Boolean)) global.GameSettingsCanvas.config.playerNames = restoredNames;
+      global.GameSettingsCanvas._namesLockedInMatch = true;
     }
     g.archZones = deepClone(snap.archZones || []);
     g.fortifiedTiles = new Set(snap.fortifiedTiles || []);

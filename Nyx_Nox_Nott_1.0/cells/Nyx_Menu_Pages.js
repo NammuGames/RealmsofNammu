@@ -441,7 +441,8 @@
           mc?.setActiveMatchId?.(null, 'nyx_nox_nott');
           self._armedMatchId = keepId;
           mc?.setSelectedMatchId?.(keepId, 'nyx_nox_nott');
-          if (nyx.config) nyx.config.pendingMatchName = saved?.matchName || saved?.name || '';
+          if (nyx.config) { nyx.config.pendingMatchName = ''; nyx.config.pendingRoomCode = ''; }
+          nyx.resetRoster?.();
           if (net && net.role !== 'offline') {
             if (net.role === 'host') net.closeRoomAndSave?.();
             else net.leaveRoom?.();
@@ -454,25 +455,6 @@
             global.NyxBoardFX.startMatchEndAnim(nyx.boardRadius || 6, finishLeave, { useGSF: true });
           } else {
             finishLeave();
-          }
-        }
-      },
-      {
-        type: 'base', id: 'pause-quit', title: 'Quit Match', color: '#ff3333',
-        onClick: () => {
-          global.MemoryCardManager?.setActiveMatchId?.(null, 'nyx_nox_nott');
-          global.MemoryCardManager?.setSelectedMatchId?.(null, 'nyx_nox_nott');
-          self._armedMatchId = null;
-          if (nyx.config) nyx.config.pendingMatchName = '';
-          if (net && net.role !== 'offline') net.leaveRoom?.();
-          global.NyxNPC?.cancelScheduledTurn?.();
-          global.NyxRenderer?.clearTransientFX?.();
-          self.closeSetupMenu();
-          const finishQuit = () => { nyx.clearToMenu?.(); self.openSetupMenu(); };
-          if (global.NyxBoardFX?.startMatchEndAnim) {
-            global.NyxBoardFX.startMatchEndAnim(nyx.boardRadius || 6, finishQuit, { useGSF: false });
-          } else {
-            finishQuit();
           }
         }
       }

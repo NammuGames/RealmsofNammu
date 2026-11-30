@@ -396,7 +396,8 @@
           mc?.setActiveMatchId?.(null, 'polyeris');
           self._armedMatchId = keepId;
           mc?.setSelectedMatchId?.(keepId, 'polyeris');
-          if (st.config) st.config.pendingMatchName = saved?.matchName || saved?.name || '';
+          if (st.config) { st.config.pendingMatchName = ''; st.config.pendingRoomCode = ''; }
+          st.resetRoster?.();
           if (net && net.role !== 'offline') {
             if (net.role === 'host') net.closeRoomAndSave?.();
             else net.leaveRoom?.();
@@ -412,28 +413,6 @@
             global.PolyerisRenderer.startMatchEndAnim(finishLeave, { useGSF: true });
           } else {
             finishLeave();
-          }
-        }
-      },
-      {
-        type: 'base', id: 'pause-quit', title: 'Quit Match', color: '#ff3333',
-        onClick: () => {
-          global.MemoryCardManager?.setActiveMatchId?.(null, 'polyeris');
-          global.MemoryCardManager?.setSelectedMatchId?.(null, 'polyeris');
-          self._armedMatchId = null;
-          if (st.config) st.config.pendingMatchName = '';
-          if (net && net.role !== 'offline') net.leaveRoom?.();
-          global.PolyerisNPC?.cancel?.();
-          global.PolyerisRenderer?.clearSelection?.();
-          self.closeSetupMenu();
-          const finishQuit = () => {
-            st.clearToMenu?.();
-            self.openSetupMenu();
-          };
-          if (global.PolyerisRenderer?.startMatchEndAnim) {
-            global.PolyerisRenderer.startMatchEndAnim(finishQuit, { useGSF: false });
-          } else {
-            finishQuit();
           }
         }
       }

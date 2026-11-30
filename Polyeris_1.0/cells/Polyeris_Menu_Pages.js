@@ -393,15 +393,15 @@
           const saved = self.saveActivePolyerisMatch?.();
           const mc = global.MemoryCardManager;
           const keepId = saved?.id || mc?.getActiveMatchId?.('polyeris') || self._armedMatchId || null;
-          mc?.setActiveMatchId?.(null, 'polyeris');
-          self._armedMatchId = keepId;
-          mc?.setSelectedMatchId?.(keepId, 'polyeris');
           if (st.config) { st.config.pendingMatchName = ''; st.config.pendingRoomCode = ''; }
           st.resetRoster?.();
           if (net && net.role !== 'offline') {
             if (net.role === 'host') net.closeRoomAndSave?.();
             else net.leaveRoom?.();
           }
+          mc?.setActiveMatchId?.(null, 'polyeris');
+          self._armedMatchId = keepId;
+          mc?.setSelectedMatchId?.(keepId, 'polyeris');
           global.PolyerisNPC?.cancel?.();
           global.PolyerisRenderer?.clearSelection?.();
           self.closeSetupMenu();

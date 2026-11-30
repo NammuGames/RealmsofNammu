@@ -438,15 +438,15 @@
           const saved = self.saveActiveNyxMatch?.();
           const mc = global.MemoryCardManager;
           const keepId = saved?.id || mc?.getActiveMatchId?.('nyx_nox_nott') || self._armedMatchId || null;
-          mc?.setActiveMatchId?.(null, 'nyx_nox_nott');
-          self._armedMatchId = keepId;
-          mc?.setSelectedMatchId?.(keepId, 'nyx_nox_nott');
           if (nyx.config) { nyx.config.pendingMatchName = ''; nyx.config.pendingRoomCode = ''; }
           nyx.resetRoster?.();
           if (net && net.role !== 'offline') {
             if (net.role === 'host') net.closeRoomAndSave?.();
             else net.leaveRoom?.();
           }
+          mc?.setActiveMatchId?.(null, 'nyx_nox_nott');
+          self._armedMatchId = keepId;
+          mc?.setSelectedMatchId?.(keepId, 'nyx_nox_nott');
           global.NyxNPC?.cancelScheduledTurn?.();
           global.NyxRenderer?.clearTransientFX?.();
           self.closeSetupMenu();

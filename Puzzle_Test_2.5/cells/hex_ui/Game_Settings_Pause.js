@@ -49,7 +49,6 @@
         const saved = mc?.saveActivePuzzleMatch?.();
         if (saved?.id) keepId = saved.id;
       }
-      if (mc) mc.activeMatchId = null;
       if (keepId && mc?.getSaveById?.(keepId, 'puzzle')) {
         this.selectedSavedMatchId = keepId;
         mc?.setSelectedMatchId?.(keepId, 'puzzle');
@@ -69,6 +68,7 @@
         if (net.role === 'host') await net.closeRoomAndSave?.();
         else await net.leaveRoom?.();
       }
+      mc?.setActiveMatchId?.(null, 'puzzle');
       this.isMatchActive = false;
       const openCleanMenu = () => {
         this._isLeavingMatch = false;

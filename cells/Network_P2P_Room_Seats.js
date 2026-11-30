@@ -174,13 +174,13 @@
       }
     };
     const resolveFreshPref = (pref, slotIdx) => {
-      if (pref && !pref.isFreshDefault) return pref;
-      const out = { customName: '', isNpc: false, npcLevel: 0 };
-      if (gid !== 'puzzle') out.colorKey = this._pickFreeRoomColor(gid, slotIdx, usedColors);
-      if (gid === 'polyeris') {
+      const out = (pref && !pref.isFreshDefault) ? { ...pref } : { customName: '', isNpc: false, npcLevel: 0 };
+      if (gid !== 'puzzle' && (!out.colorKey || usedColors.has(out.colorKey))) {
+        out.colorKey = this._pickFreeRoomColor(gid, slotIdx, usedColors);
+      }
+      if ((!pref || pref.isFreshDefault) && gid === 'polyeris') {
         const sh = this._pickFreeRoomShape(usedShapeKeys, usedShapePairs, slotIdx);
-        out.shapeKey = sh.shapeKey;
-        out.orientation = sh.orientation;
+        out.shapeKey = sh.shapeKey; out.orientation = sh.orientation;
       }
       return out;
     };

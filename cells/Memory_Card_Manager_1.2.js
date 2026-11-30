@@ -26,7 +26,11 @@
     const gId = this.resolveGameId(gameId);
     const saves = this.getSavesMap(gId);
     const curId = matchId || this.getActiveMatchId(gId);
-    const existing = curId ? saves[curId] : null;
+    const candidateCode = String(data.roomCode || '').trim().toUpperCase();
+    let existing = curId ? saves[curId] : null;
+    if (!existing && candidateCode) {
+      existing = Object.values(saves).find(s => !s?.isDraft && String(s?.roomCode || '').toUpperCase() === candidateCode) || null;
+    }
     const id = existing?.id || curId || `${gId}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
     this.setActiveMatchId(id, gId);
 

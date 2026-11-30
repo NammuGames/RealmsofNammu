@@ -417,7 +417,7 @@
 
     const promoteDraftId = armedDraft?.id || null;
     const nextMatchId = promoteDraftId || `puzzle_${Date.now()}`;
-    if (mc) mc.activeMatchId = nextMatchId;
+    mc?.setActiveMatchId?.(nextMatchId, 'puzzle');
     this.config.pendingRoomCode = null;
     this.config.pendingMatchName = null;
     this._namesLockedInMatch = true;

@@ -35,9 +35,18 @@
     this.setActiveMatchId(id, gId);
 
     const matchName = String(data.matchName || data.name || existing?.matchName || 'Saved Match').trim();
-    const matchType = data.matchType || (existing?.matchType && existing.matchType !== 'Draft' ? existing.matchType : 'Local');
+    const isExistingOnline = (existing?.matchType === 'Host' || existing?.matchType === 'Guest');
+    const rawType = data.matchType;
+    const matchType = (rawType && !(rawType === 'Local' && isExistingOnline))
+      ? rawType
+      : (existing?.matchType && existing.matchType !== 'Draft' ? existing.matchType : 'Local');
     const lobbyMode = (matchType === 'Host' || matchType === 'Guest') ? 'Online' : 'Local';
     const tagNumber = existing?.tagNumber || this.allocateMatchTagNumber(saves, gId);
+    const preservedCode = (matchType === 'Done')
+      ? ''
+      : (String(data.roomCode || existing?.roomCode || '').trim().toUpperCase());
+    const hasIncomingRoster = !!(data.rosterMeta && (data.rosterMeta.seatOwners?.length || data.rosterMeta.roomSeats?.length));
+    const preservedRoster = hasIncomingRoster ? deepClone(data.rosterMeta) : (existing?.rosterMeta ? deepClone(existing.rosterMeta) : null);
 
     const snap = Object.assign({}, existing || {}, deepClone(data), {
       id,
@@ -49,6 +58,8 @@
       isDraft: false,
       matchStarted: true,
       isLobbyPlaceholder: false,
+      roomCode: preservedCode,
+      rosterMeta: preservedRoster,
       lobbyMode,
       roleBadge: data.roleBadge || (matchType === 'Host' ? 'Host' : 'Player'),
       createdAt: existing?.createdAt || Date.now(),

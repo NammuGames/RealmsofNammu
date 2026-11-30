@@ -98,7 +98,7 @@
     if (!matchType) {
       if (net?.role === 'host') matchType = 'Host';
       else if (net?.role === 'guest') matchType = 'Guest';
-      else if (g.lobbyMode === 'Online' && (existing?.matchType === 'Host' || existing?.matchType === 'Guest')) {
+      else if (existing?.matchType === 'Host' || existing?.matchType === 'Guest') {
         matchType = existing.matchType;
       } else {
         matchType = 'Local';

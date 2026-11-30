@@ -207,6 +207,8 @@
   // ── HOST-DROP RECOVERY & DEFERRED ENTER MATCH ─────────────────────────────
   proto._handleHostDroppedInMatch = function(toastMsg = '🔌 Host went offline — waiting in Room') {
     if (this.role !== 'guest') return;
+    const ad = this.getActiveGameAdapter();
+    if (ad.isMatchStarted()) ad.saveMatch?.();
     this.hostOnline = false;
     this._awaitingEnterMatch = true;
     if (this.hostPeerId) {
@@ -216,8 +218,6 @@
     this.searchStatus = 'Host Offline — Waiting...';
     global.GameState?.showToast?.(toastMsg);
 
-    const ad = this.getActiveGameAdapter();
-    if (ad.isMatchStarted()) ad.saveMatch?.();
     if (global.TurnConfirmPopup?.isOpen?.()) global.TurnConfirmPopup.close?.();
     if (global.StatCanvas?.isOpen?.()) global.StatCanvas.close?.({ immediate: true, silent: true });
     if (global.SigilNookCanvas?.isOpen?.()) global.SigilNookCanvas.close?.({ silent: true });
@@ -300,6 +300,15 @@
     const origin = opts.origin || 'btn-nav-menu';
 
     if (type === 'Host') {
+      const savedSeats = Array.isArray(roster.roomSeats) && roster.roomSeats.length > 0
+        ? roster.roomSeats
+        : (Array.isArray(save.roomSeats) ? save.roomSeats : []);
+      const savedOwners = (Array.isArray(roster.seatOwners) && roster.seatOwners.length > 0)
+        ? roster.seatOwners
+        : ((Array.isArray(save.seatOwners) && save.seatOwners.length > 0)
+            ? save.seatOwners
+            : savedSeats.filter(s => s && s.active !== false).map(s => s.ownerPeerId || null));
+      const savedPeers = Array.isArray(roster.peers) ? roster.peers : (Array.isArray(save.peers) ? save.peers : []);
       const alreadyHosting = (this.role === 'host' && code && this.roomCode === code && (this.transport?.connected || this._openingRoomCode === code));
       if (!alreadyHosting) {
         const myId = this.getDevicePeerId?.() || this.myPeerId;
@@ -313,13 +322,14 @@
         this._openingRoomCode = code || '__pending__';
         this.hydrateSavedRoster?.({
           hostPeerId: myId,
-          seatOwners: roster.seatOwners || save.seatOwners || [],
-          roomSeats: roster.roomSeats || save.roomSeats || [],
-          peers: roster.peers || save.peers || [],
+          seatOwners: savedOwners,
+          roomSeats: savedSeats,
+          peers: savedPeers,
           matchStarted: true
         });
         if (!this.seatOwners?.length) {
-          this._assignDefaultSeats?.(save.playerCount || 1);
+          const pCnt = Math.max(1, save.playerCount || 1);
+          this.seatOwners = Array.from({ length: pCnt }, (_, i) => (i === 0 ? myId : null));
           this._syncLockedRoomSeats?.();
         }
         const hostPromise = this.hostRoom(code || null, {
@@ -327,17 +337,13 @@
           matchName: mName,
           matchStarted: true,
           roomLocked: true,
-          seatOwners: roster.seatOwners || save.seatOwners,
-          roomSeats: roster.roomSeats || save.roomSeats,
-          peers: roster.peers || save.peers,
-          localPlayerCount: save.playerCount || 1
+          seatOwners: this.seatOwners.slice(),
+          roomSeats: savedSeats.length ? savedSeats : this.roomSeats,
+          peers: savedPeers,
+          localPlayerCount: Math.max(1, this.seatOwners.filter(id => id === myId).length || 1)
         }).then((res) => {
           this._openingRoomCode = '';
           if (this.role === 'host') {
-            if (!this.seatOwners?.length) {
-              this._assignDefaultSeats?.(save.playerCount || 1);
-              this._syncLockedRoomSeats?.();
-            }
             this._broadcastRoster?.();
             if (opts.autoSyncOnConnect && this.getActiveGameAdapter(gid).isMatchStarted()) {
               this.syncFullState?.('MATCH_RESUME');

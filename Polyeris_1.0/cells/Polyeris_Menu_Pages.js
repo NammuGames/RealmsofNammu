@@ -396,7 +396,7 @@
           if (st.config) { st.config.pendingMatchName = ''; st.config.pendingRoomCode = ''; }
           st.resetRoster?.();
           if (net && net.role !== 'offline') {
-            if (net.role === 'host') net.closeRoomAndSave?.();
+            if (net.role === 'host') net.closeRoomAndSave?.({ skipSave: true });
             else net.leaveRoom?.();
           }
           mc?.setActiveMatchId?.(null, 'polyeris');

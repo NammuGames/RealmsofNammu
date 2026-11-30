@@ -136,7 +136,7 @@
 
     if (isStartedSave) {
       const pCount = armedSave.playerCount || 1;
-      const isOnlineSave = (armedSave.matchType === 'Host' || (armedSave.matchType === 'Guest' && !!armedSave.roomCode));
+      const isOnlineSave = (armedSave.matchType === 'Host' || (armedSave.matchType === 'Guest' && !!(armedSave.roomCode || (net?.role === 'guest' && net.roomCode))));
       const saveCode = String(armedSave.roomCode || (net?.role !== 'offline' ? net?.roomCode : '') || '----').toUpperCase();
       const isInThisRoom = !!(isOnlineSave && net && net.role !== 'offline' && String(net.roomCode || '').toUpperCase() === saveCode);
       const roomSeatCount = isInThisRoom

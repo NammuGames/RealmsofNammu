@@ -137,7 +137,7 @@
     const isStartedSave = !!armedSave;
     const ro = this.isMatchReadOnly();
     const isHosting = !isStartedSave && net?.role === 'host';
-    const isOnlineSave = !!(isStartedSave && (armedSave.matchType === 'Host' || (armedSave.matchType === 'Guest' && armedSave.roomCode)));
+    const isOnlineSave = !!(isStartedSave && (armedSave.matchType === 'Host' || (armedSave.matchType === 'Guest' && !!(armedSave.roomCode || (net?.role === 'guest' && net.roomCode)))));
     const savedRoster = (isStartedSave && (Array.isArray(armedSave.roster) ? armedSave.roster : armedSave.snapshot?.roster)) || null;
     const activeCount = isStartedSave
       ? (savedRoster ? savedRoster.filter(s => s?.active).length : (armedSave.playerCount || st.getActiveRoster().length))

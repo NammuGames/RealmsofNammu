@@ -354,20 +354,27 @@
     }
 
     _buildPolyerisSavePayload(overrideType = null) {
-      const st = global.PolyerisState, net = global.NetworkP2PManager;
+      const st = global.PolyerisState, net = global.NetworkP2PManager, mc = global.MemoryCardManager;
       if (!st) return null;
       const curPreset = st.getActivePreset?.();
-      const mType = overrideType || (net?.role === 'host' ? 'Host' : (net?.role === 'guest' ? 'Guest' : 'Local'));
+      const activeId = mc?.getActiveMatchId?.('polyeris');
+      const existing = activeId ? mc?.getSaveById?.(activeId, 'polyeris') : null;
+      const prevOnlineType = (existing?.matchType === 'Host' || existing?.matchType === 'Guest') ? existing.matchType : null;
+      const mType = overrideType || (existing?.matchType === 'Done' ? 'Done' : (net?.role === 'host' ? 'Host' : (net?.role === 'guest' ? 'Guest' : (prevOnlineType || 'Local'))));
+      const liveCode = (net && net.role !== 'offline') ? (net.roomCode || '') : '';
+      const roomCode = (mType === 'Done') ? '' : (liveCode || existing?.roomCode || '');
+      const liveRoster = (net && net.role !== 'offline') ? net.getRosterMetadata?.() : null;
+      const rosterMeta = (liveRoster && (liveRoster.seatOwners?.length || liveRoster.roomSeats?.length)) ? liveRoster : (existing?.rosterMeta || null);
       return {
         matchName: st.matchName || 'Polyeris Match',
         matchType: mType,
-        roomCode: net?.isConnected?.() || net?.role === 'host' ? (net.roomCode || '') : '',
+        roomCode,
         playerCount: st.players?.length || st.getActiveRoster().length,
         presetName: curPreset?.name || 'Max Rules',
         presetId: curPreset?.id || st.activePresetId,
         settings: Object.assign({}, st.settings),
         roster: st.roster,
-        rosterMeta: net?.isConnected?.() ? net.getRosterMetadata?.() : null,
+        rosterMeta,
         turnLog: global.NetTurnLog?.exportState?.() || null,
         snapshot: st.exportMatchSnapshot ? st.exportMatchSnapshot() : null
       };

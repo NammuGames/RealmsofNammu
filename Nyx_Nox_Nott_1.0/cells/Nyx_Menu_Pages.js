@@ -441,7 +441,7 @@
           if (nyx.config) { nyx.config.pendingMatchName = ''; nyx.config.pendingRoomCode = ''; }
           nyx.resetRoster?.();
           if (net && net.role !== 'offline') {
-            if (net.role === 'host') net.closeRoomAndSave?.();
+            if (net.role === 'host') net.closeRoomAndSave?.({ skipSave: true });
             else net.leaveRoom?.();
           }
           mc?.setActiveMatchId?.(null, 'nyx_nox_nott');

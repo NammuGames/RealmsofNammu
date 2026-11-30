@@ -28,7 +28,9 @@
 
   proto.hostRoom = async function(customCode = null, opts = {}) {
     this.stopSearch();
+    const sess = (this._sessionSeq = (this._sessionSeq || 0) + 1);
     await this._cleanupTransportOnly();
+    if (this._sessionSeq !== sess) return { ok: false, stale: true };
     const code = (customCode || makeRoomCode(4)).toUpperCase().replace(/[^A-Z0-9]/g, '');
     const gId = opts.gameId || this.getActiveGameId();
     const localCount = Math.max(1, Math.min(6, opts.localPlayerCount || this.getActiveGameAdapter(gId).getLocalPlayerCount?.() || this.localPlayerCount || 1));
@@ -42,6 +44,7 @@
     try {
       this.transport = this._createTransport();
       await this.transport.connect(code, { brokerIndex: 0, allowFailover: true });
+      if (this._sessionSeq !== sess) { this._cleanupTransportOnly(); return { ok: false, stale: true }; }
       this.role = 'host';
       this.roomCode = code;
       this.roomGameId = gId;
@@ -54,7 +57,9 @@
       this.matchName = opts.matchName !== undefined ? (opts.matchName || '') : (this.matchName || '');
       const prof = global.MemoryCardManager?.getProfile?.() || { name: 'Host' };
       this.onlinePeerIds = new Set([this.myPeerId]);
-      if (Array.isArray(opts.seatOwners) && opts.seatOwners.length > 0) {
+      const hasSavedSeats = (Array.isArray(opts.seatOwners) && opts.seatOwners.length > 0)
+        || (Array.isArray(opts.roomSeats) && opts.roomSeats.length > 0);
+      if (hasSavedSeats) {
         this.hydrateSavedRoster?.({
           hostPeerId: this.myPeerId,
           seatOwners: opts.seatOwners,
@@ -62,7 +67,7 @@
           peers: opts.peers,
           matchStarted: this.matchStarted
         });
-      } else {
+      } else if (!this.matchStarted || !Array.isArray(this.seatOwners) || this.seatOwners.length === 0) {
         this.roomSeats = []; this.peerMeta.clear();
         this.peerMeta.set(this.myPeerId, { name: prof.name || 'Host', seatIndex: 0, localPlayerCount: localCount });
         this._rebuildSeatRoster();
@@ -74,7 +79,10 @@
       global.GameState?.showToast?.(`🌐 Hosting Room: ${code}`);
       return { ok: true, roomCode: code, peerId: this.myPeerId };
     } catch (err) {
-      this.role = 'offline';
+      if (this._sessionSeq !== sess) return { ok: false, stale: true };
+      const hasRemoteSeats = !!(opts.matchStarted && Array.isArray(this.seatOwners) && this.seatOwners.some(id => id && id !== this.myPeerId));
+      this.hostOnline = false;
+      if (!hasRemoteSeats) this.role = 'offline';
       this.searchStatus = `Host Error: ${err?.message || 'Relay Unavailable'}`;
       this._notifyLobbyUpdate();
       global.GameState?.showToast?.(`⚠️ Relay Host Error: ${err?.message || 'Unavailable'}`);
@@ -140,6 +148,7 @@
       return false;
     }
     this.stopSearch();
+    this._sessionSeq = (this._sessionSeq || 0) + 1;
     const seq = this._joinSeq;
     const keepSearching = !!opts.keepSearching;
     const isStale = () => this._joinSeq !== seq || (keepSearching && this.searchingCode !== code);
@@ -225,10 +234,9 @@
 
   proto.leaveRoom = async function() {
     this.stopSearch();
-    if (this.transport?.connected && this.role !== 'offline') {
-      await this._publishRoom({ type: 'GOODBYE' });
-    }
-    await this._cleanupTransportOnly();
+    const sess = (this._sessionSeq = (this._sessionSeq || 0) + 1);
+    const prevTransport = this.transport;
+    const prevRole = this.role;
     this.role = 'offline';
     this.roomCode = ''; this.roomGameId = null; this.matchName = ''; this.hostPresetName = ''; this.hostMatchConfig = null;
     this.hostPeerId = null;
@@ -238,23 +246,37 @@
     this.joinRejectedReason = '';
     this.pendingMatchStartSnap = null;
     this._awaitingEnterMatch = false;
+    this._openingRoomCode = '';
     this.seatOwners = [];
     this.roomSeats = [];
     this.peerMeta.clear();
     this.onlinePeerIds.clear();
     this.pendingHostOfferToPeerId = null;
     this.pendingHostOfferForMe = false;
+    if (prevTransport?.connected && prevRole !== 'offline') {
+      try { await prevTransport.publish({ type: 'GOODBYE', from: this.myPeerId, to: '*' }); } catch {}
+    }
+    if (this._sessionSeq !== sess) {
+      if (prevTransport && prevTransport !== this.transport) {
+        try { prevTransport.disconnect(); } catch {}
+      }
+      return;
+    }
+    await this._cleanupTransportOnly();
     this._updateDrawerUI?.();
     this._notifyLobbyUpdate();
     global.GameState?.showToast?.('🔌 Disconnected from Online Room');
   };
 
-  proto.closeRoomAndSave = async function() {
+  proto.closeRoomAndSave = async function(opts = {}) {
     const ad = this.getActiveGameAdapter();
-    if (ad.isMatchStarted()) ad.saveMatch?.();
-    if (this.role === 'host' && this.transport?.connected) {
-      await this._publishRoom({ type: 'ROOM_CLOSING' });
+    if (!opts?.skipSave && ad.isMatchStarted()) ad.saveMatch?.();
+    const sess = this._sessionSeq || 0;
+    const prevTransport = this.transport;
+    if (this.role === 'host' && prevTransport?.connected) {
+      try { await prevTransport.publish({ type: 'ROOM_CLOSING', from: this.myPeerId, to: '*' }); } catch {}
     }
+    if ((this._sessionSeq || 0) !== sess) return;
     await this.leaveRoom();
   };
 

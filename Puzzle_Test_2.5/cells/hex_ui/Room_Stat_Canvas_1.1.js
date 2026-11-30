@@ -136,9 +136,9 @@
           subTxt = 'Host is finalizing match settings';
           subCol = '#ff9214';
         } else if (isReentry && !isHostOnline) {
-          mainTxt = `Room ${codeText}   •   Host Offline`;
-          subTxt = 'Waiting for Host to open room...';
-          subCol = '#fbbf24';
+          mainTxt = isHost ? `Room ${codeText}   •   Opening` : `Room ${codeText}   •   Host Offline`;
+          subTxt = isHost ? (net?.searchStatus || 'Connecting to Relay...') : 'Waiting for Host to open room...';
+          subCol = isHost ? '#38bdf8' : '#fbbf24';
         } else if (isReentry && isHostOnline) {
           const title = net?.matchName || self.savedMatch?.matchName || `Room ${codeText}`;
           mainTxt = `${title}   •   ${codeText}`;

@@ -184,7 +184,7 @@
     const isStartedSave = !!armedSave;
     const ro = this.isMatchReadOnly();
     const isHosting = !isStartedSave && net?.role === 'host';
-    const isOnlineSave = !!(isStartedSave && (armedSave.matchType === 'Host' || (armedSave.matchType === 'Guest' && armedSave.roomCode)));
+    const isOnlineSave = !!(isStartedSave && (armedSave.matchType === 'Host' || (armedSave.matchType === 'Guest' && !!(armedSave.roomCode || (net?.role === 'guest' && net.roomCode)))));
     const savedRoster = (isStartedSave && (Array.isArray(armedSave.roster) ? armedSave.roster : armedSave.snapshot?.roster)) || null;
     const activeCount = isStartedSave
       ? (savedRoster ? savedRoster.filter(s => s?.active).length : (armedSave.playerCount || nyx.getActiveRoster().length))
@@ -616,17 +616,22 @@
     const curPreset = nyx.getActivePreset?.();
     const activeId = mc?.getActiveMatchId?.('nyx_nox_nott');
     const existing = activeId ? mc?.getSaveById?.(activeId, 'nyx_nox_nott') : null;
-    const mType = overrideType || (existing?.matchType === 'Done' ? 'Done' : (net?.role === 'host' ? 'Host' : (net?.role === 'guest' ? 'Guest' : 'Local')));
+    const prevOnlineType = (existing?.matchType === 'Host' || existing?.matchType === 'Guest') ? existing.matchType : null;
+    const mType = overrideType || (existing?.matchType === 'Done' ? 'Done' : (net?.role === 'host' ? 'Host' : (net?.role === 'guest' ? 'Guest' : (prevOnlineType || 'Local'))));
+    const liveCode = (net && net.role !== 'offline') ? (net.roomCode || '') : '';
+    const roomCode = (mType === 'Done') ? '' : (liveCode || existing?.roomCode || '');
+    const liveRoster = (net && net.role !== 'offline') ? net.getRosterMetadata?.() : null;
+    const rosterMeta = (liveRoster && (liveRoster.seatOwners?.length || liveRoster.roomSeats?.length)) ? liveRoster : (existing?.rosterMeta || null);
     return {
       matchName: nyx.matchName || 'Nyx Match',
       matchType: mType,
-      roomCode: (mType !== 'Done' && (net?.isConnected?.() || net?.role === 'host')) ? (net.roomCode || '') : '',
+      roomCode,
       playerCount: nyx.players?.length || nyx.getActiveRoster().length,
       presetName: curPreset?.name || 'Classic',
       presetId: curPreset?.id || null,
       settings: { winLength: nyx.winLength, captureTarget: nyx.config.captureTarget, openingRadius: nyx.openingRadius, boardRadius: nyx.boardRadius },
       roster: nyx.roster,
-      rosterMeta: net?.isConnected?.() ? net.getRosterMetadata?.() : null,
+      rosterMeta,
       turnLog: global.NetTurnLog?.exportState?.() || null,
       snapshot: nyx.exportMatchSnapshot ? nyx.exportMatchSnapshot() : null
     };

@@ -383,7 +383,8 @@
     const l = curPreset.luck || (this.config.luckPresets ? (this.config.luckPresets[this.config.activeLuckPresetIndex] || this.config.luckPresets[0]) : {});
     const b = curPreset.blight || (this.config.blightPresets ? (this.config.blightPresets[this.config.activeBlightPresetIndex] || this.config.blightPresets[0]) : {});
 
-    const seats = (net?.role === 'host' && net.getRoomSeats) ? net.getRoomSeats() : [];
+    const rawSeats = (net?.role === 'host' && net.getRoomSeats) ? net.getRoomSeats() : [];
+    const seats = rawSeats.filter(s => s && s.active !== false);
     if (net?.role === 'host' && seats.length > 6) {
       global.AudioSynth?.playCancel?.();
       global.GameState?.showToast?.('⚠️ Max 6 players allowed! Reduce local player count in Players.');

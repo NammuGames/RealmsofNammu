@@ -268,6 +268,15 @@
 
     _finishNpcAction(fastFollowup = false) {
       const ren = global.PolyerisRenderer;
+      const st = global.PolyerisState;
+      const fx = global.PolyerisTurnFX;
+      if (st?._pendingCheckmateCaptures?.length > 0 && fx?.playPendingCheckmates) {
+        ren?.clearSelection?.();
+        ren?.invalidateBackground?.();
+        global.PolyerisMenuAndHUD?.syncAll?.();
+        fx.playPendingCheckmates(st, () => this._finishNpcAction(fastFollowup));
+        return;
+      }
       ren?.clearSelection?.();
       ren?.invalidateBackground?.();
       ren?.syncCheckLockState?.();

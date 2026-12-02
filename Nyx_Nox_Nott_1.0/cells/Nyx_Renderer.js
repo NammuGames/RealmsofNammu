@@ -29,6 +29,7 @@
       this.placementCursor = { q: 0, r: 0 };
       this.stagedPlacement = null;
       this.upDownAxisState = 0;
+      this.visualAidMode = null; // null | 'capture_rook' | 'capture_lance' | 'align_rook' | 'align_lance'
       this._lastFrameMs = 0;
       this._boundCanvas = null;
       this._listeners = null;
@@ -51,6 +52,7 @@
     unmount() {
       this.mounted = false;
       this.stagedPlacement = null;
+      this.visualAidMode = null;
       global.NyxBoardFX?.resetAll?.();
       if (this.engine && this.engine.boardRenderDelegate) {
         this.engine.boardRenderDelegate = null;
@@ -61,6 +63,7 @@
 
     clearTransientFX(opts = {}) {
       this.stagedPlacement = null;
+      this.visualAidMode = null;
       global.NyxBoardFX?.tileAnims?.clear?.();
       if (global.NyxBoardFX) {
         if (!opts.keepRipplesAndArches) global.NyxBoardFX.ripples = [];
@@ -98,6 +101,7 @@
       this.placementCursor = { q: 0, r: 0 };
       this.stagedPlacement = null;
       this.upDownAxisState = 0;
+      this.visualAidMode = null; // null | 'capture_rook' | 'capture_lance' | 'align_rook' | 'align_lance'
       this.resetCamera();
       const fx = global.NyxBoardFX;
       if (fx) {
@@ -340,6 +344,37 @@
       return true;
     }
 
+    cycleVisualAid(kind) {
+      const nyx = global.NyxState, fx = global.NyxBoardFX, tfx = global.NyxTurnFX;
+      if (!nyx || nyx.visualAids === false) { this.visualAidMode = null; return false; }
+      if (!nyx.matchStarted || nyx.gameOver || fx?.matchStartAnim || fx?.matchEndAnim) return false;
+      if (tfx?.isBusy?.() || !this._canLocalActOnBoard()) return false;
+      const active = nyx.getActivePlayer?.();
+      if (!active || active.type !== 'human') return false;
+
+      const allowDiag = nyx.diagonals !== false;
+      if (kind === 'capture') {
+        if (!allowDiag) {
+          this.visualAidMode = (this.visualAidMode === 'capture_rook') ? null : 'capture_rook';
+        } else {
+          this.visualAidMode = (this.visualAidMode === 'capture_rook') ? 'capture_lance'
+            : ((this.visualAidMode === 'capture_lance') ? null : 'capture_rook');
+        }
+      } else if (kind === 'align') {
+        if (!allowDiag) {
+          this.visualAidMode = (this.visualAidMode === 'align_rook') ? null : 'align_rook';
+        } else {
+          this.visualAidMode = (this.visualAidMode === 'align_rook') ? 'align_lance'
+            : ((this.visualAidMode === 'align_lance') ? null : 'align_rook');
+        }
+      } else {
+        this.visualAidMode = null;
+      }
+      global.AudioSynth?.playClick?.();
+      global.NyxMenuAndHUD?.syncAll?.();
+      return true;
+    }
+
     commitEndTurn() {
       if (!this._canLocalActOnBoard()) { global.AudioSynth?.playCancel?.(); return false; }
       const nyx = global.NyxState, rules = global.NyxRules, fx = global.NyxBoardFX, sp = this.stagedPlacement;
@@ -347,6 +382,7 @@
       const active = nyx.getActivePlayer();
       if (!active || active.type !== 'human') return false;
       this.stagedPlacement = null;
+      this.visualAidMode = null;
       const res = rules.applyMove(nyx, sp.q, sp.r);
       if (!res.ok) { global.AudioSynth?.playCancel?.(); global.NyxMenuAndHUD?.syncAll?.(); return false; }
       this.onMoveApplied(res, { fromEndTurn: true });
@@ -408,6 +444,7 @@
 
     onMoveApplied(res, opts = {}) {
       if (!res || !res.ok) return;
+      this.visualAidMode = null;
       const nyx = global.NyxState, fx = global.NyxBoardFX, tfx = global.NyxTurnFX;
       const spellHex = tfx?.getSpellColor?.(res.playerColor)?.hex || '#3d6eff';
 
@@ -540,11 +577,12 @@
       // Emerald Starting 2-Ring Flower (Spell-Flower Format: backBgOp=0.40, backBorderOp=0.80)
       if (!fx.matchStartAnim && !fx.matchEndAnim) fx.renderOpeningFlower(ctx, nyx, math, cState, bz, this.zoom, this.originX, this.originY, this.hexRadius);
 
-      // Floor Ripples (Single-Band Placement + Joint 4-Band Capture Ripples)
+      // Floor Ripples (Single-Band Placement + Joint 4-Band Capture Ripples) & Visual Aids
       const tfx = global.NyxTurnFX;
       if (!fx.matchStartAnim && !fx.matchEndAnim) {
         fx.updateAndRenderRipples(ctx, math, this.originX, this.originY, this.hexRadius, dt);
         tfx?.renderJointRipples?.(ctx, math, this.originX, this.originY, this.hexRadius);
+        tfx?.renderVisualAids?.(ctx, this, nyx, rules, math, cState, bz, this.hexRadius - 1.5, objAlpha);
       }
 
       // Settled Placed Polyhedra (0.65x scale + active shrink/bezel fade transition + NetTurnLog diff fade)

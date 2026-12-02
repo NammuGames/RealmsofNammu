@@ -310,15 +310,15 @@
           }
         }
       },
-      mkToggle('set-enpassant',  'En Passant',             s.enPassant,            null, () => flipRule('enPassant')),
       mkToggle('set-recruiting', 'Recruiting',             s.recruiting,           null, () => flipRule('recruiting')),
-      mkToggle('set-fwd-diag',   'Fwd/Back Diagonals',     s.forwardLongDiagonals, null, () => flipRule('forwardLongDiagonals')),
-      mkToggle('set-fairy',      'Fairy Pieces',           s.fairyPieces,          null, () => flipRule('fairyPieces')),
       mkToggle('set-promo-mode', 'Promotion Steps',        s.promotionMode === 'polyeris', null,
         () => flipRule('promotionMode', s.promotionMode === 'polyeris' ? 'normal' : 'polyeris')),
       mkToggle('set-q-king',     'Queen Succession',       s.queenSuccession,      null, () => flipRule('queenSuccession')),
-      mkToggle('set-king-mig',   'Conquer',                s.kingMigration,        null, () => flipRule('kingMigration')),
-      mkToggle('set-tomb',       'Tomb Stoning',           s.tombStoning,          null, () => flipRule('tombStoning'))
+      mkToggle('set-king-mig',   'King Conquer',           s.kingMigration,        null, () => flipRule('kingMigration')),
+      mkToggle('set-tomb',       'Tomb Stoning',           s.tombStoning,          null, () => flipRule('tombStoning')),
+      mkToggle('set-fairy',      'Fairy Pieces',           s.fairyPieces,          null, () => flipRule('fairyPieces')),
+      mkToggle('set-enpassant',  'En Passant',             s.enPassant,            null, () => flipRule('enPassant')),
+      mkToggle('set-fwd-diag',   'Fwd/Back Diagonals',     s.forwardLongDiagonals, null, () => flipRule('forwardLongDiagonals'))
     ]);
   };
 

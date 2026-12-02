@@ -161,11 +161,15 @@
           }
           self._presetCopyMode = false;
           self._presetDeleteMode = false;
+          const normPreset = Object.assign({}, preset, {
+            diagonals: preset.diagonals !== false,
+            visualAids: preset.visualAids !== false
+          });
           self.activePresetDraft = {
             targetPreset: preset,
             index: idx,
-            draftItem: JSON.parse(JSON.stringify(preset)),
-            originalSnapshot: JSON.stringify(preset),
+            draftItem: JSON.parse(JSON.stringify(normPreset)),
+            originalSnapshot: JSON.stringify(normPreset),
             isDefault: !!preset.isDefault,
             previousActiveIndex: nyx.activePresetIndex
           };
@@ -208,6 +212,8 @@
       presetId: preset.id,
       presetName: preset.name || 'Classic',
       settings: {
+        diagonals: preset.diagonals !== false,
+        visualAids: preset.visualAids !== false,
         winLength: preset.winLength || 5,
         captureTarget: preset.captureTarget ?? 3,
         openingRadius: preset.openingRadius ?? 2,
@@ -278,6 +284,26 @@
       self.buildScene();
     };
 
+    const flipBool = (key) => {
+      if (ro) return;
+      p[key] = !(p[key] !== false);
+      commitRuleChange();
+    };
+
+    const mkToggle = (id, title, val) => ({
+      type: 'preset_name', id,
+      title,
+      categoryIndexText: val ? 'ON' : 'OFF',
+      color: ro ? '#953ffd' : (val ? '#10f000' : '#64748b'),
+      rightBorderColor: ro ? '#953ffd' : (val ? '#10f000' : '#94a3b8'),
+      isLockedPurple: ro,
+      isReadOnly: ro,
+      onClick: null
+    });
+
+    const diagOn = p.diagonals !== false;
+    const aidsOn = p.visualAids !== false;
+
     this.renderColumn('Preset Settings', [
       {
         type: 'base', id: 'preset-name-btn',
@@ -321,6 +347,12 @@
           }
         }
       },
+      Object.assign(mkToggle('set-diagonals', 'Diagonals', diagOn), {
+        onClick: () => flipBool('diagonals')
+      }),
+      Object.assign(mkToggle('set-visual-aids', 'Visual Aids', aidsOn), {
+        onClick: () => flipBool('visualAids')
+      }),
       {
         type: 'half_stepper', id: 'captures-to-win',
         valText: `Capture: ${capBase} +Players`,
@@ -342,17 +374,6 @@
         }
       },
       {
-        type: 'half_stepper', id: 'opening-radius',
-        valText: `Open Ring: ${p.openingRadius ?? 2}`,
-        color: ro ? '#953ffd' : '#10f000', isReadOnly: ro,
-        onDelta: (d) => {
-          if (ro) return;
-          const maxOpen = p.boardRadius || 6;
-          p.openingRadius = Math.max(0, Math.min(maxOpen, (p.openingRadius ?? 2) + d));
-          commitRuleChange();
-        }
-      },
-      {
         type: 'half_stepper', id: 'board-radius',
         valText: `Board Size: ${p.boardRadius || 6}`,
         color: ro ? '#953ffd' : '#10f000', isReadOnly: ro,
@@ -360,6 +381,17 @@
           if (ro) return;
           p.boardRadius = Math.max(3, Math.min(12, (p.boardRadius || 6) + d));
           if ((p.openingRadius ?? 2) > p.boardRadius) p.openingRadius = p.boardRadius;
+          commitRuleChange();
+        }
+      },
+      {
+        type: 'half_stepper', id: 'opening-radius',
+        valText: `Starting Ring: ${p.openingRadius ?? 2}`,
+        color: ro ? '#953ffd' : '#10f000', isReadOnly: ro,
+        onDelta: (d) => {
+          if (ro) return;
+          const maxOpen = p.boardRadius || 6;
+          p.openingRadius = Math.max(0, Math.min(maxOpen, (p.openingRadius ?? 2) + d));
           commitRuleChange();
         }
       }

@@ -502,6 +502,63 @@
     return true;
   };
 
+  const PROMO_POPUP_DEFAULTS = {
+    emblemSize: 92,
+    emblemSpacing: 386,
+    chevronSize: 144,
+    chevronSpacing: 562
+  };
+
+  function computePromoFlankLayout(cfg) {
+    const embSz = Math.max(12, Number(cfg.emblemSize) || PROMO_POPUP_DEFAULTS.emblemSize);
+    const embHalf = (Number(cfg.emblemSpacing) ?? PROMO_POPUP_DEFAULTS.emblemSpacing) * 0.5;
+    const chevSz = Math.max(16, Number(cfg.chevronSize) || PROMO_POPUP_DEFAULTS.chevronSize);
+    const chevHalf = (Number(cfg.chevronSpacing) ?? PROMO_POPUP_DEFAULTS.chevronSpacing) * 0.5;
+
+    const embMin = embHalf - embSz * 0.65;
+    const embMax = embHalf + embSz * 0.65;
+    const chevMin = chevHalf - chevSz * 0.52;
+    const chevMax = chevHalf + chevSz * 0.52;
+
+    const minX = Math.max(55, Math.min(embMin, chevMin));
+    const maxX = Math.max(minX + 60, embMax, chevMax);
+    const hitCenterDist = (minX + maxX) * 0.5;
+    const hitW = Math.round(maxX - minX);
+    const hitH = Math.max(96, Math.round(Math.max(embSz * 1.30, chevSz * 1.15)));
+    return { embSz, embHalf, chevSz, chevHalf, hitCenterDist, hitW, hitH };
+  }
+
+  Proto.getPromoPopupConfig = function() {
+    if (!this._promoPopupConfig) {
+      this._promoPopupConfig = Object.assign(
+        {},
+        PROMO_POPUP_DEFAULTS,
+        global.COSMOS_STATE?.promoPopupConfig || {}
+      );
+      if (global.COSMOS_STATE) global.COSMOS_STATE.promoPopupConfig = this._promoPopupConfig;
+    }
+    return this._promoPopupConfig;
+  };
+
+  Proto.setPromoPopupConfig = function(updates = {}) {
+    const cfg = this.getPromoPopupConfig();
+    Object.assign(cfg, updates);
+    if (global.COSMOS_STATE) global.COSMOS_STATE.promoPopupConfig = cfg;
+
+    if (this._modalPopup && this._modalKind === 'promotion') {
+      const lay = computePromoFlankLayout(cfg);
+      [-1, 1].forEach((dir) => {
+        const side = dir < 0 ? 'left' : 'right';
+        const flank = this._modalPopup.children?.find(c => c.id === `polyeris-promo-flank-${side}`);
+        if (flank) {
+          flank.position.x = dir * lay.hitCenterDist;
+          flank.setDimensions?.(lay.hitW, lay.hitH, 0, 'flat');
+        }
+      });
+      this.engine?.root?.updateTransforms?.();
+    }
+  };
+
   Proto.openPromotionChooser = function() {
     if (this._modalPopup && this._modalKind === 'promotion') return;
     const st = global.PolyerisState, rules = global.PolyerisRules, pp = st?.pendingPromotion, net = global.NetworkP2PManager;
@@ -513,21 +570,20 @@
     const cur = st.getCurrentPlayer();
     const self = this;
     const canCycle = pp.options.length > 1;
+    const pCfg = this.getPromoPopupConfig();
+    const lay = computePromoFlankLayout(pCfg);
     this._modalKind = 'promotion';
     this._promoIdx = 0;
 
     // Match Puzzle End-Turn Pop-Up location & geometry (0, 240; 690x200; apex 60; green single border)
     const modal = new HexNode({
       id: 'polyeris-promo-popup', position: { x: 0, y: 240 }, wBase: 690, hBase: 200, apex: 60, orientation: 'flat',
+      pointerEvents: 'none',
       style: makeStyle('#10f000', 'rgba(5, 10, 20, 0.96)', false, 0.96)
     });
     modal.isCustomSized = true;
     modal.offsetX = 0;
     modal.offsetY = 240;
-    modal.addTrait(new HexTraits.ButtonTrait({
-      hoverGlowColor: '#ff9214', soundClick: false,
-      onClick: () => self.confirmPromotionPopup()
-    }));
     modal.addTrait({
       name: 'promo-txt',
       render(ctx) {
@@ -544,13 +600,14 @@
     [-1, 1].forEach((dir) => {
       const flank = new HexNode({
         id: `polyeris-promo-flank-${dir < 0 ? 'left' : 'right'}`,
-        position: { x: dir * 195, y: 2 }, wBase: 140, hBase: 140, apex: 0, orientation: 'flat',
+        position: { x: dir * lay.hitCenterDist, y: 2 }, wBase: lay.hitW, hBase: lay.hitH, apex: 0, orientation: 'flat',
+        cacheBezel: false,
         inert: !canCycle,
         style: { bgColor: 'rgba(0,0,0,0)', bgOpacity: 0 }
       });
       if (canCycle) {
         flank.addTrait(new HexTraits.ButtonTrait({
-          hoverOutline: false, hoverGlowColor: '#ff9214', soundClick: false,
+          hoverOutline: false, hoverGlowColor: '#ffffff', soundClick: false,
           onClick: () => self.cyclePromotionOption(dir)
         }));
       }
@@ -560,36 +617,48 @@
           const opts = global.PolyerisState?.pendingPromotion?.options || pp.options;
           const idx = Math.max(0, Math.min(opts.length - 1, self._promoIdx || 0));
           const targetType = opts[idx];
+          const liveLay = computePromoFlankLayout(self.getPromoPopupConfig());
+          const bt = flank.getTrait?.('button');
+          const isHov = !!(canCycle && bt && (bt.state === 'hovered' || bt.state === 'pressed'));
+          const isPressed = !!(canCycle && bt?.state === 'pressed');
+          const chevX = dir * (liveLay.chevHalf - liveLay.hitCenterDist);
+          const embX = dir * (liveLay.embHalf - liveLay.hitCenterDist);
+
+          ctx.save();
+          if (isPressed) ctx.scale(0.92, 0.92);
+
           if (canCycle) {
-            const bt = flank.getTrait?.('button');
-            const isHov = bt ? (bt.state === 'hovered' || bt.state === 'pressed') : false;
             const ang = dir < 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
             if (global.UIButtonSprites?.drawArrow) {
-              global.UIButtonSprites.drawArrow(ctx, dir * 8, 0, 118, ang, {
-                color: '#38bdf8',
-                sharpColor: isHov ? '#ff9214' : '#38bdf8',
+              global.UIButtonSprites.drawArrow(ctx, chevX, 0, liveLay.chevSz, ang, {
+                color: '#ffffff',
+                sharpColor: '#ffffff',
                 isHovered: isHov,
-                isPressed: bt?.state === 'pressed'
+                isPressed: false
               });
             } else {
+              const sc = liveLay.chevSz / 118;
               ctx.save();
-              ctx.translate(dir * 8, 0);
+              ctx.translate(chevX, 0);
+              ctx.scale(sc, sc);
               ctx.rotate(ang);
               ctx.beginPath();
               ctx.moveTo(0, -34); ctx.lineTo(30, 18); ctx.lineTo(0, 0); ctx.lineTo(-30, 18); ctx.closePath();
-              ctx.strokeStyle = isHov ? '#ff9214' : '#38bdf8';
+              ctx.strokeStyle = '#ffffff';
               ctx.lineWidth = 2.5;
               ctx.stroke();
               ctx.restore();
             }
           }
+
           if (global.ChetoRenderer && targetType) {
-            global.ChetoRenderer.renderCheto(ctx, 0, 0, 44, targetType, {
+            global.ChetoRenderer.renderCheto(ctx, embX, 0, liveLay.embSz, targetType, {
               chetoColor: cur?.colorKey || 'shift',
               bardMode: false,
               omitBaseShape: true
             });
           }
+          ctx.restore();
         }
       });
       modal.addChild(flank);

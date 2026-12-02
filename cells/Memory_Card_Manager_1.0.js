@@ -143,8 +143,7 @@
       this.onDirtyChange = null;
     }
 
-    init(dom = {}) {
-      this._wireDrawerButtons?.(dom);
+    init() {
       return true;
     }
 

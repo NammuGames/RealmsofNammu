@@ -40,6 +40,8 @@
         name: 'Classic',
         tagNumber: '001',
         isDefault: true,
+        diagonals: true,
+        visualAids: true,
         winLength: 5,
         captureTarget: 3, // base offset; total required = captureTarget + activePlayers
         openingRadius: 2,
@@ -52,7 +54,7 @@
     return COLOR_ORDER.map((color, idx) => ({
       active: idx < 2, // Cards 1-2 active by default; Cards 3-6 ghosted
       color,
-      level: 0, // 0 = Human, 1-6 = NPC difficulty
+      level: idx === 1 ? 1 : 0, // 0 = Human, 1-6 = NPC difficulty (Player 2 defaults to Level 1 NPC)
       customName: ''
     }));
   }
@@ -62,6 +64,8 @@
       this.boardRadius = 6;
       this.openingRadius = 2;
       this.winLength = 5;
+      this.diagonals = true;
+      this.visualAids = true;
       this.board = new Map();
       this.players = [];
       this.activePlayerIndex = 0;
@@ -81,7 +85,9 @@
 
       this.config = {
         playerCount: 2,
-        seatTypes: ['human', 'human', 'human', 'human', 'human', 'human'],
+        seatTypes: ['human', 'npc', 'human', 'human', 'human', 'human'],
+        diagonals: true,
+        visualAids: true,
         captureTarget: 3,
         winLength: 5,
         openingRadius: 2,
@@ -158,9 +164,13 @@
     applyPresetToState(preset = null) {
       const p = preset || this.getActivePreset();
       if (!p) return;
+      this.diagonals = p.diagonals !== false;
+      this.visualAids = p.visualAids !== false;
       this.winLength = Math.max(3, Math.min(12, Math.round(Number(p.winLength) || 5)));
       this.boardRadius = Math.max(3, Math.min(12, Math.round(Number(p.boardRadius) || 6)));
       this.openingRadius = Math.max(0, Math.min(this.boardRadius, Math.round(Number(p.openingRadius ?? 2))));
+      this.config.diagonals = this.diagonals;
+      this.config.visualAids = this.visualAids;
       this.config.winLength = this.winLength;
       this.config.boardRadius = this.boardRadius;
       this.config.openingRadius = this.openingRadius;
@@ -323,6 +333,18 @@
         this.config.boardRadius = br;
         if (preset && !preset.isDefault) preset.boardRadius = br;
       }
+      if (updates.diagonals !== undefined) {
+        const dg = updates.diagonals !== false;
+        this.diagonals = dg;
+        this.config.diagonals = dg;
+        if (preset && !preset.isDefault) preset.diagonals = dg;
+      }
+      if (updates.visualAids !== undefined) {
+        const va = updates.visualAids !== false;
+        this.visualAids = va;
+        this.config.visualAids = va;
+        if (preset && !preset.isDefault) preset.visualAids = va;
+      }
       if (updates.openingRadius !== undefined) {
         const or = Math.max(0, Math.min(this.boardRadius, Math.round(Number(updates.openingRadius) || 0)));
         this.openingRadius = or;
@@ -454,6 +476,7 @@
       return Object.assign(this.captureSnapshot(), {
         matchName: this.matchName || '',
         activePresetId: this.getActivePreset()?.id || null,
+        diagonals: this.diagonals !== false, visualAids: this.visualAids !== false,
         boardRadius: this.boardRadius, openingRadius: this.openingRadius, winLength: this.winLength,
         captureTarget: this.config.captureTarget, effectiveCaptureTarget: this.effectiveCaptureTarget,
         roster: cp(this.roster), undoStack: cp(this.undoStack) || [], matchStarted: !!this.matchStarted
@@ -468,9 +491,12 @@
         if (idx >= 0) this.activePresetIndex = idx;
       }
       if (Array.isArray(snap.roster) && snap.roster.length === 6) { this.roster = cp(snap.roster); this.syncConfigFromRoster(); }
+      this.diagonals = snap.diagonals !== false;
+      this.visualAids = snap.visualAids !== false;
       this.boardRadius = Math.max(3, Math.min(12, Number(snap.boardRadius) || 6));
       this.openingRadius = Math.max(0, Math.min(this.boardRadius, Number(snap.openingRadius ?? 2)));
       this.winLength = Math.max(3, Math.min(12, Number(snap.winLength) || 5));
+      this.config.diagonals = this.diagonals; this.config.visualAids = this.visualAids;
       this.config.boardRadius = this.boardRadius; this.config.openingRadius = this.openingRadius;
       this.config.winLength = this.winLength; this.config.captureTarget = snap.captureTarget ?? null;
       this.effectiveCaptureTarget = snap.effectiveCaptureTarget || this.getEffectiveCaptureTarget();

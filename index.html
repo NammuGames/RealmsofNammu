@@ -166,45 +166,12 @@
     </div>
 
     <div class="drawer-tabs">
-      <button class="drawer-tab-btn active" data-tab="tab-game-defaults">🎮 Menu</button>
-      <button class="drawer-tab-btn" data-tab="tab-ui-frames">📐 Frames</button>
+      <button class="drawer-tab-btn active" data-tab="tab-ui-frames">📐 Frames</button>
       <button class="drawer-tab-btn" data-tab="tab-board-edit">🛠️ Edit</button>
-      <button class="drawer-tab-btn" data-tab="tab-cheto-studio">♟️ Cheto</button>
-      <button class="drawer-tab-btn" data-tab="tab-hub-tuning">🌌 Hub</button>
+      <button class="drawer-tab-btn" data-tab="tab-promo-tuning">👑 Promo</button>
     </div>
 
-    <div id="tab-game-defaults" class="drawer-tab-pane active">
-      <div class="control-group">
-        <div class="group-title">🎮 Game Menu Defaults</div>
-        <p style="font-size: 11px; color: #94a3b8; margin: 0 0 14px 0; line-height: 1.4;">
-          Export all active presets, vector rules, and game parameters as JSON to set as official defaults.
-        </p>
-        <button id="btn-copy-game-menu-config" class="btn-action-primary" style="margin-top: 0; width: 100%; justify-content: center;" title="Copy Game Menu Configuration as JSON to Clipboard">
-          📋 Copy Menu Config (JSON)
-        </button>
-
-        <div class="group-title" style="margin-top: 16px;">💾 Memory Card (.nammu)</div>
-        <p style="font-size: 11px; color: #94a3b8; margin: 0 0 10px 0; line-height: 1.4;">
-          Download your compact profile, custom presets, Strings, Strains &amp; match saves, or load one into browser cache.
-        </p>
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
-          <button id="btn-export-memory-card" class="btn-action-primary" style="margin-top: 0; justify-content: center;" title="Download Shorthand Memory Card File (.nammu)">
-            💾 Save Card
-          </button>
-          <button id="btn-import-memory-card" class="btn-action-secondary" style="margin-top: 0; justify-content: center;" title="Load Memory Card File into localStorage">
-            📂 Load Card
-          </button>
-        </div>
-
-        <div class="group-title" style="margin-top: 16px;">🌌 Hub Root Button</div>
-        <div class="slider-row" style="margin-top: 6px;">
-          <div class="slider-header"><span class="slider-label">Text Y Offset</span><span id="val-hub-root-text-y" class="slider-val">3 px</span></div>
-          <input type="range" id="slider-hub-root-text-y" min="-60" max="60" step="1" value="3">
-        </div>
-      </div>
-    </div>
-
-    <div id="tab-ui-frames" class="drawer-tab-pane">
+    <div id="tab-ui-frames" class="drawer-tab-pane active">
       <div class="control-group">
         <div class="group-title">📐 UI Frame Telemetry</div>
         <p style="font-size: 11px; color: #94a3b8; margin: 0 0 10px 0; line-height: 1.4;">
@@ -248,63 +215,12 @@
       </div>
     </div>
 
-    <div id="tab-cheto-studio" class="drawer-tab-pane">
+    <div id="tab-promo-tuning" class="drawer-tab-pane">
       <div class="control-group">
-        <button id="btn-cheto-toggle-studio" class="btn-action-primary" style="margin-top: 0; width: 100%; justify-content: center;">
-          ♟️ Open Cheto Studio
-        </button>
-        <button id="btn-cheto-bard-mode" type="button" class="btn-action-secondary" style="margin-top: 6px; width: 100%; justify-content: center;">
-          🎵 Bard Mode: OFF
-        </button>
-
-        <div class="group-title" style="margin-top: 14px;">⬡ Base Player-Shape</div>
-        <div style="display: grid; grid-template-columns: 34px 1fr 34px; gap: 6px; align-items: center; margin-top: 6px;">
-          <button id="btn-cheto-base-prev" type="button" class="hud-btn" style="justify-content: center; padding: 6px 0;">◀</button>
-          <div id="lbl-cheto-base-shape" style="text-align: center; font-size: 12px; font-weight: 700; color: #f8fafc;">Triangle</div>
-          <button id="btn-cheto-base-next" type="button" class="hud-btn" style="justify-content: center; padding: 6px 0;">▶</button>
-        </div>
-        <button id="btn-cheto-base-orient" type="button" class="btn-action-secondary" style="margin-top: 6px; width: 100%; justify-content: center;">
-          ▲ Pointy Top
-        </button>
-        <div class="slider-row" style="margin-top: 8px;">
-          <div class="slider-header"><span class="slider-label">Base Shape Size</span><span id="val-cheto-base-size" class="slider-val">90%</span></div>
-          <input type="range" id="slider-cheto-base-size" min="0.30" max="1.30" step="0.01" value="0.90">
-        </div>
-        <div id="row-cheto-octogram-inner" class="slider-row" style="margin-top: 8px; display: none;">
-          <div class="slider-header"><span class="slider-label">Octogram Spike Depth</span><span id="val-cheto-octogram-inner" class="slider-val">45%</span></div>
-          <input type="range" id="slider-cheto-octogram-inner" min="0.25" max="0.88" step="0.01" value="0.45">
-        </div>
-
-        <div class="group-title" style="margin-top: 14px;">◎ Emblem &amp; Style</div>
-        <div class="slider-row" style="margin-top: 6px;">
-          <div class="slider-header"><span class="slider-label">Emblem Circle Size</span><span id="val-cheto-emblem-size" class="slider-val">54%</span></div>
-          <input type="range" id="slider-cheto-emblem-size" min="0.20" max="0.95" step="0.01" value="0.54">
-        </div>
-
-        <div style="font-size: 11px; color: #94a3b8; margin: 10px 0 4px 0;">Cheto Color (Borders &amp; Symbol)</div>
-        <div id="cheto-color-grid" style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px;"></div>
-
-        <div class="group-title" style="margin-top: 14px;">♟️ Cheto Symbol Shapes</div>
-        <div id="cheto-piece-selector" style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; margin-top: 6px;"></div>
-        <div id="cheto-shapes-editor"></div>
-
+        <div id="promo-tuning-controls-container"></div>
         <div style="margin-top: 14px;">
-          <button id="btn-copy-cheto-config" class="btn-action-primary" style="margin-top: 0; width: 100%; justify-content: center;" title="Copy compact shorthand Cheto configuration JSON to clipboard">
-            📋 Copy Cheto Config (Shorthand)
-          </button>
-        </div>
-
-        <div class="group-title" style="margin-top: 18px;">🎵 Bard Rules Canvas</div>
-        <div id="bard-rules-tuning-container"></div>
-      </div>
-    </div>
-
-    <div id="tab-hub-tuning" class="drawer-tab-pane">
-      <div class="control-group">
-        <div id="hub-tuning-controls-container"></div>
-        <div style="margin-top: 14px;">
-          <button id="btn-copy-hub-tuning-config" class="btn-action-primary" style="margin-top: 0; width: 100%; justify-content: center;" title="Copy Hub Titles, Descriptions & Pod Layout as JSON to Clipboard">
-            📋 Copy Hub Config (JSON)
+          <button id="btn-copy-promo-tuning-config" class="btn-action-primary" style="margin-top: 0; width: 100%; justify-content: center;" title="Copy Promotion Pop-up Configuration as JSON to Clipboard">
+            📋 Copy Promo Config (JSON)
           </button>
         </div>
       </div>
@@ -336,9 +252,7 @@
   <script src="cells/cheto/Cheto_Data.js"></script>
   <script src="cells/cheto/Cheto_Geometry_Union.js"></script>
   <script src="cells/cheto/Cheto_Renderer.js"></script>
-  <script src="cells/cheto/Cheto_Studio_Canvas.js"></script>
-  <script src="cells/cheto/Cheto_Tuning_Lab.js"></script>
-  <script src="cells/Hub_Tuning_Lab.js"></script>
+  <script src="Polyeris_1.0/cells/Polyeris_Promo_Tuning_Lab.js"></script>
   <script src="Puzzle_Test_2.5/cells/hex_ui/Tuning_Drawer_Lab.js"></script>
   <script src="Puzzle_Test_2.5/cells/Board_Camera_Controller.js"></script>
   <script src="Puzzle_Test_2.5/cells/Engine_Ticker.js"></script>
@@ -447,7 +361,6 @@
       if (window.ResponsiveViewportAdapter) window.ResponsiveViewportAdapter.init({ state, dom, engine });
       if (window.MemoryCardManager) window.MemoryCardManager.init(dom);
       if (window.NetworkP2PManager) window.NetworkP2PManager.init(dom);
-      if (window.ChetoStudioCanvas) window.ChetoStudioCanvas.init(engine);
       if (window.TuningDrawerLab) window.TuningDrawerLab.init(state, dom, window.AudioSynth);
       if (ticker) {
         ticker.init(state, dom, warp, engine, null, cameraCtrl, null, null);

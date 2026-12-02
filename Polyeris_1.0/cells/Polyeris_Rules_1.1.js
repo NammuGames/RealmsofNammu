@@ -481,6 +481,10 @@
     return out;
   };
 
+  Proto._isQueenCapActive = function(state = this._state()) {
+    return !!state?.settings?.queenSuccession;
+  };
+
   Proto.getPromotionOptions = function(pieceType, ownerSlot, tileKey, state = this._state()) {
     const math = this._math();
     const player = state.getPlayer(ownerSlot);
@@ -500,20 +504,21 @@
 
     const fairy = !!state.settings.fairyPieces;
     const isNormal = state.settings.promotionMode === 'normal';
+    const queenCap = this._isQueenCapActive(state);
     const chain = ['pawn', 'bard', 'knight', 'lance', 'rook', 'witch', 'mage', 'queen']
       .filter(t => fairy || !state.isFairyPiece(t));
 
     if (isNormal) {
       if (pieceType !== 'pawn' && !(pieceType === 'bard' && fairy)) return [];
       const curVal = state.getPieceValue(pieceType);
-      return chain.filter(t => state.getPieceValue(t) > curVal);
+      return chain.filter(t => state.getPieceValue(t) > curVal && !(t === 'queen' && queenCap && state.hasActiveQueen(ownerSlot)));
     }
 
-    // Single linear promotion line (stays in place; 1-Queen cap; stops at Queen)
+    // Single linear promotion line (stays in place; stops at Queen; 1-Queen cap only if Queen Succession is ON)
     const idx = chain.indexOf(pieceType);
     if (idx < 0 || idx + 1 >= chain.length) return [];
     const nextType = chain[idx + 1];
-    if (nextType === 'queen' && state.hasActiveQueen(ownerSlot)) return [];
+    if (nextType === 'queen' && queenCap && state.hasActiveQueen(ownerSlot)) return [];
     return [nextType];
   };
 
@@ -525,7 +530,7 @@
 
     const fairy = !!state.settings.fairyPieces;
     const hasQueen = state.hasActiveQueen(ownerSlot);
-    const queenCap = state.settings.promotionMode === 'polyeris';
+    const queenCap = this._isQueenCapActive(state);
     const order = ['pawn', 'bard', 'knight', 'lance', 'rook', 'witch', 'mage', 'queen'];
     const out = [];
 
@@ -544,7 +549,25 @@
   // ========================================================================
   // 5. LIVE TURN EXECUTION, PROMOTION, RECRUITMENT & CHECKMATE LOOP
   // ========================================================================
+  Proto._beginTurnFlipCapture = function(state) {
+    if (global.PolyerisState === state && state.gameStarted && !state._pendingFlipBefore) {
+      state._pendingFlipBefore = state.captureFlipSnap?.() || null;
+      state._pendingFlipPath = null;
+    }
+  };
+
   Proto._commitCompletedTurn = function(state) {
+    if (global.PolyerisState === state && state.gameStarted && state._pendingFlipBefore) {
+      if (!Array.isArray(state.turnHistory)) state.turnHistory = [];
+      state.turnHistory.push({
+        beforeSnap: state._pendingFlipBefore,
+        pathEntry: state._pendingFlipPath ? JSON.parse(JSON.stringify(state._pendingFlipPath)) : null
+      });
+      if (state.turnHistory.length > 240) state.turnHistory.shift();
+    }
+    state._pendingFlipBefore = null;
+    state._pendingFlipPath = null;
+
     if (state._replayingRemoteTurn) {
       state._pendingTurnAction = null;
       state._turnLogCaptured = false;
@@ -577,7 +600,11 @@
     if (!move || state.gameOver) return { ok: false };
     const player = state.getPlayer(move.ownerSlot);
     if (!player) return { ok: false };
-
+    if (global.PolyerisState === state) {
+      state._lastActorSlot = move.ownerSlot;
+      state._pendingCheckmateCaptures = [];
+      this._beginTurnFlipCapture(state);
+    }
     if (global.PolyerisState === state && state.gameStarted && !state._replayingRemoteTurn) {
       state._turnStartCursor = state.turnCursor;
       state._turnStartNumber = state.turnNumber;
@@ -634,8 +661,12 @@
     }
 
     const pathTiles = this.getMovePathTiles(move, state);
-    state.lastMove = { fromKey: move.fromKey, toKey: move.toKey, ownerSlot: move.ownerSlot, pathTiles };
-    state.recordPastMovePath?.(move.ownerSlot, state.getColorHex(player.colorKey), pathTiles, !!move.isStep2);
+    const extraPaths = (move.isCastling && move.kingFromKey && move.kingToKey)
+      ? [[move.kingFromKey, move.kingToKey]]
+      : null;
+    state.lastMove = { fromKey: move.fromKey, toKey: move.toKey, ownerSlot: move.ownerSlot, pathTiles, extraPaths };
+    const flipPath = state.recordPastMovePath?.(move.ownerSlot, state.getColorHex(player.colorKey), pathTiles, !!move.isStep2, extraPaths);
+    if (flipPath && global.PolyerisState === state) state._pendingFlipPath = flipPath;
 
     state.pendingStep = null;
     return this._afterMoveComplete(move.toKey, move.ownerSlot, state, { migration, capturedPoints: res.capturedPoints, pathTiles });
@@ -645,6 +676,11 @@
     if (!state.pendingStep) return { ok: false };
     if (!this.canFinishPendingStep(state)) return { ok: false, reason: 'in_check' };
     const { tileKey, ownerSlot } = state.pendingStep;
+    if (global.PolyerisState === state) {
+      state._lastActorSlot = ownerSlot;
+      state._pendingCheckmateCaptures = [];
+      this._beginTurnFlipCapture(state);
+    }
     state.pendingStep = null;
     return this._afterMoveComplete(tileKey, ownerSlot, state, {});
   };
@@ -671,6 +707,13 @@
   Proto.executePromotion = function(chosenType, _placementKey = null, state = this._state()) {
     const pp = state.pendingPromotion;
     if (!pp) return { ok: false };
+    if (chosenType === 'queen' && this._isQueenCapActive(state) && state.hasActiveQueen(pp.ownerSlot)) {
+      return { ok: false };
+    }
+    if (global.PolyerisState === state) {
+      state._lastActorSlot = pp.ownerSlot;
+      state._pendingCheckmateCaptures = [];
+    }
     if (state._pendingTurnAction) state._pendingTurnAction.promoType = chosenType || null;
     if (!chosenType) {
       // Declined promotion -> keep piece as-is and advance turn
@@ -696,6 +739,9 @@
     const isRescue = !!(state.pendingEmergencyRescue && state.pendingEmergencyRescue.ownerSlot === ownerSlot);
     const effectiveType = isRescue ? 'king' : chosenType;
     if (!effectiveType) return { ok: false };
+    if (!isRescue && effectiveType === 'queen' && this._isQueenCapActive(state) && state.hasActiveQueen(ownerSlot)) {
+      return { ok: false };
+    }
 
     const cost = state.getRecruitCost(effectiveType);
     if (cost === null || player.points < cost) return { ok: false };
@@ -703,6 +749,11 @@
     const validTiles = this.getValidHomePlacementTiles(effectiveType, ownerSlot, state);
     if (!validTiles.includes(placementKey)) return { ok: false };
 
+    if (global.PolyerisState === state) {
+      state._lastActorSlot = ownerSlot;
+      state._pendingCheckmateCaptures = [];
+      this._beginTurnFlipCapture(state);
+    }
     if (global.PolyerisState === state && state.gameStarted && !state._replayingRemoteTurn) {
       state._turnStartCursor = state.turnCursor;
       state._turnStartNumber = state.turnNumber;
@@ -726,7 +777,8 @@
     }
 
     state.lastMove = { fromKey: placementKey, toKey: placementKey, ownerSlot, kind: isRescue ? 'emergency_king' : 'recruit' };
-    state.recordPastMovePath?.(ownerSlot, state.getColorHex(player.colorKey), [placementKey]);
+    const recPath = state.recordPastMovePath?.(ownerSlot, state.getColorHex(player.colorKey), [placementKey], false, null, true);
+    if (recPath && global.PolyerisState === state) state._pendingFlipPath = recPath;
     state.pendingRecruit = null;
 
     if (isRescue) {
@@ -742,6 +794,10 @@
   Proto.declineEmergencyRescue = function(state = this._state()) {
     const rescue = state.pendingEmergencyRescue;
     if (!rescue) return { ok: false };
+    if (global.PolyerisState === state) {
+      state._pendingCheckmateCaptures = [];
+      this._beginTurnFlipCapture(state);
+    }
     if (global.PolyerisState === state && state.gameStarted && !state._replayingRemoteTurn) {
       state._turnStartCursor = state.turnCursor;
       state._turnStartNumber = state.turnNumber;
@@ -810,12 +866,34 @@
         const kCell = state.getCell(kingKey);
         const hasPairedBard = !!(kCell?.bard && !kCell.bard.tombStone);
         const rewardPerPlayer = state.getPieceValue('king') + (hasPairedBard ? state.getPieceValue('bard') : 0);
+        const recipientSlots = [];
         for (let i = 0; i < state.players.length; i++) {
           const opp = state.players[i];
           if (opp.slotIdx === slotIdx || opp.eliminated) continue;
           if (this.isSquareAttackedBy(kingKey, opp.slotIdx, state)) {
             opp.points += rewardPerPlayer;
+            recipientSlots.push(opp.slotIdx);
           }
+        }
+        if (global.PolyerisState === state && recipientSlots.length > 0) {
+          const victimOwner = state.getPlayer(slotIdx);
+          const actorSlot = state._lastActorSlot;
+          const displaySlot = (actorSlot !== undefined && actorSlot !== null && recipientSlots.includes(actorSlot))
+            ? actorSlot
+            : recipientSlots[0];
+          if (!Array.isArray(state._pendingCheckmateCaptures)) state._pendingCheckmateCaptures = [];
+          state._pendingCheckmateCaptures.push({
+            key: kingKey,
+            victimSlot: slotIdx,
+            pieceType: 'king',
+            bardMode: hasPairedBard,
+            tombstoned: false,
+            owner: victimOwner ? Object.assign({}, victimOwner) : null,
+            colorHex: victimOwner ? state.getColorHex(victimOwner.colorKey) : '#ff3333',
+            points: rewardPerPlayer,
+            recipientSlots,
+            displayRecipientSlot: displaySlot
+          });
         }
         // Eliminate both the checkmated King and any paired Bard on its tile
         state.board.delete(kingKey);

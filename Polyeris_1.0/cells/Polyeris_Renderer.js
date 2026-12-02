@@ -76,6 +76,11 @@
       this._inCheckLockActive = false;
       this._castleAnimStartMs = 0;
 
+      // Past-Move Flip Book inspection state
+      this.flipBookIdx = null;
+      this._liveFlipSnap = null;
+      this._liveCapInspectSlot = null;
+
       // Input listeners
       this._boundCanvas = null;
       this._listeners = null;
@@ -89,23 +94,33 @@
       if (!hexUIEngine) return;
       this.engine = hexUIEngine;
       this.mounted = true;
+      this.flipBookIdx = null;
+      this._liveFlipSnap = null;
+      this._liveCapInspectSlot = null;
       this.clearSelection();
       this.resetHighlightModes(true);
       this.syncViewToActivePlayer(true);
       this.ensureValidCursor(true);
       this.resetCamera();
       hexUIEngine.boardRenderDelegate = (ctx, ox, oy, node) => this.renderInsideFrame(ctx, ox, oy, node);
+      hexUIEngine.overlayRenderDelegate = (ctx) => global.PolyerisTurnFX?.renderOverlayFX?.(ctx, this);
       const canvas = hexUIEngine.canvas || global.document?.getElementById('canvas-board-overlay');
       if (canvas) this._bindCanvasEvents(canvas);
     }
 
     unmount() {
       this.mounted = false;
+      this.flipBookIdx = null;
+      this._liveFlipSnap = null;
+      this._liveCapInspectSlot = null;
       this.clearSelection();
       this.resetHighlightModes(true);
       global.PolyerisTurnFX?.resetAll?.();
       if (this.engine && this.engine.boardRenderDelegate) {
         this.engine.boardRenderDelegate = null;
+      }
+      if (this.engine && this.engine.overlayRenderDelegate) {
+        this.engine.overlayRenderDelegate = null;
       }
       this._unbindCanvasEvents();
       this.engine = null;
@@ -208,7 +223,96 @@
       return this.capInspectSlot;
     }
 
+    isInFlipBook() {
+      return this.flipBookIdx !== null;
+    }
+
+    _triggerFlipPathRipples(pathEntry, isForward = false) {
+      const tfx = global.PolyerisTurnFX;
+      if (!pathEntry || !tfx?.triggerPlacementRipple) return;
+      const col = pathEntry.colorHex || '#38bdf8';
+      const fireForArr = (arr) => {
+        if (!Array.isArray(arr) || arr.length === 0) return;
+        const key = isForward ? arr[arr.length - 1] : arr[0];
+        if (key) tfx.triggerPlacementRipple(key, col);
+      };
+      fireForArr(pathEntry.tiles);
+      if (Array.isArray(pathEntry.extraPaths)) {
+        for (let i = 0; i < pathEntry.extraPaths.length; i++) fireForArr(pathEntry.extraPaths[i]);
+      }
+    }
+
+    stepFlipBookBackward() {
+      const state = global.PolyerisState;
+      if (!state || !state.gameStarted || this.isRotating() || global.PolyerisTurnFX?.isBusy?.()) return false;
+      const hist = state.turnHistory;
+      if (!Array.isArray(hist) || hist.length === 0) return false;
+
+      if (this.flipBookIdx === null) {
+        if (!this._canLocalActOnBoard()) return false;
+        if (state.pendingPromotion || state.pendingRecruit || state.pendingEmergencyRescue) return false;
+        this._liveFlipSnap = state.captureFlipSnap();
+        this._liveCapInspectSlot = this.capInspectSlot;
+        this.clearSelection();
+        this.deactivateSpecialHighlightMode();
+        this.flipBookIdx = hist.length - 1;
+      } else if (this.flipBookIdx > 0) {
+        this.flipBookIdx -= 1;
+      } else {
+        return false;
+      }
+
+      const ent = hist[this.flipBookIdx];
+      state.restoreFlipSnap(ent.beforeSnap, ent.pathEntry || null);
+      const activeBefore = state.getCurrentPlayer?.();
+      this.capInspectSlot = ent.pathEntry?.ownerSlot ?? activeBefore?.slotIdx ?? this.capInspectSlot;
+      this._triggerFlipPathRipples(ent.pathEntry, false);
+      this.invalidateBackground();
+      global.AudioSynth?.playClick?.();
+      global.PolyerisMenuAndHUD?.syncAll?.();
+      return true;
+    }
+
+    stepFlipBookForward() {
+      if (this.flipBookIdx === null) return false;
+      const state = global.PolyerisState;
+      const hist = state?.turnHistory || [];
+      const prevEnt = hist[this.flipBookIdx];
+      if (this.flipBookIdx + 1 < hist.length) {
+        this.flipBookIdx += 1;
+        const ent = hist[this.flipBookIdx];
+        state.restoreFlipSnap(ent.beforeSnap, ent.pathEntry || null);
+        const activeBefore = state.getCurrentPlayer?.();
+        this.capInspectSlot = ent.pathEntry?.ownerSlot ?? activeBefore?.slotIdx ?? this.capInspectSlot;
+        this._triggerFlipPathRipples(prevEnt?.pathEntry, true);
+        this.invalidateBackground();
+        global.AudioSynth?.playClick?.();
+        global.PolyerisMenuAndHUD?.syncAll?.();
+        return true;
+      }
+      this._triggerFlipPathRipples(prevEnt?.pathEntry, true);
+      return this.exitFlipBook(false);
+    }
+
+    exitFlipBook(silent = false) {
+      if (this.flipBookIdx === null) return false;
+      const state = global.PolyerisState;
+      this.flipBookIdx = null;
+      if (state && this._liveFlipSnap) {
+        state.restoreFlipSnap(this._liveFlipSnap);
+      }
+      this.capInspectSlot = this._liveCapInspectSlot;
+      this._liveFlipSnap = null;
+      this._liveCapInspectSlot = null;
+      this.invalidateBackground();
+      this.syncCheckLockState();
+      if (!silent) global.AudioSynth?.playClick?.();
+      global.PolyerisMenuAndHUD?.syncAll?.();
+      return true;
+    }
+
     syncCheckLockState() {
+      if (this.isInFlipBook()) return;
       const state = global.PolyerisState;
       if (!state || !state.gameStarted || state.gameOver) {
         if (this._inCheckLockActive) {
@@ -244,8 +348,8 @@
       if (!valid.length) return false;
       const curDisp = this.getInspectedCapSlot();
 
-      // While locked in Check: cycle displayed capture scores only (do NOT show threat maps)
-      if (this._inCheckLockActive) {
+      // While locked in Check or in Flip Book: cycle displayed capture scores only (do NOT show threat maps)
+      if (this._inCheckLockActive || this.isInFlipBook()) {
         const idx = valid.indexOf(curDisp);
         this.capInspectSlot = valid[(idx + 1) % valid.length];
         global.AudioSynth?.playClick?.();
@@ -271,7 +375,7 @@
 
     toggleTargetMode() {
       const state = global.PolyerisState;
-      if (!state || !state.gameStarted || this.isRotating()) return false;
+      if (!state || !state.gameStarted || this.isRotating() || this.isInFlipBook()) return false;
       if (this._inCheckLockActive) {
         // Locked on King's tile while in Check
         global.AudioSynth?.playClick?.();
@@ -628,7 +732,7 @@
 
     _canLocalActOnBoard() {
       const state = global.PolyerisState;
-      if (!state || !state.gameStarted || state.gameOver) return false;
+      if (!state || !state.gameStarted || state.gameOver || this.isInFlipBook()) return false;
       if (this.isRotating() || global.PolyerisTurnFX?.isBusy?.()) return false;
       const net = global.NetworkP2PManager;
       if (net?.isConnected?.()) {
@@ -690,7 +794,6 @@
       if (this.engine.hasForegroundOverlay?.()) return true;
       if (global.PolyerisMenuAndHUD?.isBlockingBoard?.()) return true;
       if (global.PolyerisRecruitCanvas?.isOpen?.()) return true;
-      if (global.ChetoStudioCanvas?.isOpen?.()) return true;
       return false;
     }
 
@@ -826,7 +929,7 @@
 
       const cell = state.getCell(key);
       if (!this._canLocalActOnBoard()) {
-        if (!validPlace && state.gameStarted && !state.gameOver && !global.PolyerisTurnFX?.isBusy?.() && (!cell || !cell.piece)) {
+        if (!validPlace && !this.isInFlipBook() && state.gameStarted && !state.gameOver && !global.PolyerisTurnFX?.isBusy?.() && (!cell || !cell.piece)) {
           return this.toggleTargetMode();
         }
         global.PolyerisMenuAndHUD?.syncAll?.();
@@ -898,6 +1001,13 @@
       this.clearSelection();
       state._replayingRemoteTurn = true;
       const finish = () => {
+        if (state?._pendingCheckmateCaptures?.length > 0 && fx?.playPendingCheckmates) {
+          this.clearSelection();
+          this.invalidateBackground();
+          global.PolyerisMenuAndHUD?.syncAll?.();
+          fx.playPendingCheckmates(state, finish);
+          return;
+        }
         state._replayingRemoteTurn = false;
         this.clearSelection();
         this.invalidateBackground();
@@ -950,6 +1060,15 @@
     }
 
     _afterActionCleanup() {
+      const st = global.PolyerisState;
+      const tfx = global.PolyerisTurnFX;
+      if (st?._pendingCheckmateCaptures?.length > 0 && tfx?.playPendingCheckmates) {
+        this.clearSelection();
+        this.invalidateBackground();
+        global.PolyerisMenuAndHUD?.syncAll?.();
+        tfx.playPendingCheckmates(st, () => this._afterActionCleanup());
+        return;
+      }
       this.clearSelection();
       this.invalidateBackground();
       this.syncCheckLockState();
@@ -1219,6 +1338,24 @@
     }
 
     /**
+     * Renders two counter-rotating tile-sized white hexagon borders centered at `pt`.
+     */
+    _drawSpinningWhiteHexPair(ctx, pt, effR, cState, bz, alpha = 1.0) {
+      if (!pt || alpha <= 0.001) return;
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const h1Sec = global.H_TIMING?.BEAT_SEC ?? (Math.pow(12, 8) / 1420405751.768);
+      if (!this._castleAnimStartMs) this._castleAnimStartMs = now;
+      const ang = Math.max(0, (now - this._castleAnimStartMs) * 0.001) * ((24 * Math.PI / 180) / h1Sec);
+      for (const dir of [1, -1]) {
+        ctx.save();
+        ctx.translate(pt.x, pt.y);
+        ctx.rotate(dir * ang);
+        this._drawBezelHex(ctx, 0, 0, effR, '#ffffff', 0, 1.0, cState, bz, alpha);
+        ctx.restore();
+      }
+    }
+
+    /**
      * Renders two counter-rotating tile-sized white hexagon borders over eligible Rook Castling destinations.
      */
     _drawCastlingIndicators(ctx, proj, effR, cState, bz) {
@@ -1226,23 +1363,11 @@
       if (this.highlightMode === 'target' && !this._inCheckLockActive) return;
       if (!Array.isArray(this.legalMoves) || !this.legalMoves.some(m => m?.isCastling)) return;
 
-      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      const h1Sec = global.H_TIMING?.BEAT_SEC ?? (Math.pow(12, 8) / 1420405751.768);
-      if (!this._castleAnimStartMs) this._castleAnimStartMs = now;
-      const ang = Math.max(0, (now - this._castleAnimStartMs) * 0.001) * ((24 * Math.PI / 180) / h1Sec);
-
       for (let i = 0; i < this.legalMoves.length; i++) {
         const m = this.legalMoves[i];
         if (!m?.isCastling) continue;
         const pt = proj(m.toKey);
-        if (!pt) continue;
-        for (const dir of [1, -1]) {
-          ctx.save();
-          ctx.translate(pt.x, pt.y);
-          ctx.rotate(dir * ang);
-          this._drawBezelHex(ctx, 0, 0, effR, '#ffffff', 0, 1.0, cState, bz, 1.0);
-          ctx.restore();
-        }
+        if (pt) this._drawSpinningWhiteHexPair(ctx, pt, effR, cState, bz, 1.0);
       }
     }
 
@@ -1572,25 +1697,49 @@
           if (pt) this._drawBezelHex(ctx, pt.x, pt.y, effR, zCol, 0, tBorderOp, cState, bz, zoneAlpha);
         }
 
-        // 2b. Persistent Past-Move Paths (more recent seq overlaps/overrules; fades with Zone tiles)
+        // 2b. Persistent Past-Move Paths + Live Placed/Committing Recruit Spinners
         const pastEntries = Array.isArray(state.pastMovePaths) ? state.pastMovePaths.slice().sort((a, b) => (a.seq || 0) - (b.seq || 0)) : [];
-        if (pastEntries.length > 0) {
-          const pastTileMap = new Map();
-          for (let i = 0; i < pastEntries.length; i++) {
-            const ent = pastEntries[i];
-            if (!ent?.tiles) continue;
+        const pastTileMap = new Map();
+        const recruitKeys = new Set();
+        const addPastTiles = (arr, colHex) => {
+          if (!Array.isArray(arr)) return;
+          for (let j = 0; j < arr.length; j++) {
+            const tk = arr[j];
+            if (state.tiles.has(tk)) pastTileMap.set(tk, colHex);
+          }
+        };
+        for (let i = 0; i < pastEntries.length; i++) {
+          const ent = pastEntries[i];
+          if (!ent) continue;
+          addPastTiles(ent.tiles, ent.colorHex);
+          if (Array.isArray(ent.extraPaths)) {
+            for (let p = 0; p < ent.extraPaths.length; p++) addPastTiles(ent.extraPaths[p], ent.colorHex);
+          }
+          if (ent.isRecruit && Array.isArray(ent.tiles)) {
             for (let j = 0; j < ent.tiles.length; j++) {
-              const tk = ent.tiles[j];
-              if (state.tiles.has(tk)) pastTileMap.set(tk, ent.colorHex);
+              if (state.tiles.has(ent.tiles[j])) recruitKeys.add(ent.tiles[j]);
             }
           }
-          pastTileMap.forEach((pCol, tk) => {
-            const hp = hoverPathMap.get(tk);
-            if (hp && hp.colorHex.toLowerCase() !== pCol.toLowerCase()) return;
-            const pt = proj(tk);
-            if (pt) this._drawBezelHex(ctx, pt.x, pt.y, effR, pCol, 0, tBorderOp, cState, bz, zoneAlpha);
-          });
         }
+        if (this.stagedRecruit?.tileKey && state.tiles.has(this.stagedRecruit.tileKey)) {
+          const curP = state.getCurrentPlayer();
+          if (curP) pastTileMap.set(this.stagedRecruit.tileKey, state.getColorHex(curP.colorKey));
+          recruitKeys.add(this.stagedRecruit.tileKey);
+        }
+        if (turnFX?.activeRecruit?.tileKey && state.tiles.has(turnFX.activeRecruit.tileKey)) {
+          if (turnFX.activeRecruit.colorHex) pastTileMap.set(turnFX.activeRecruit.tileKey, turnFX.activeRecruit.colorHex);
+          recruitKeys.add(turnFX.activeRecruit.tileKey);
+        }
+        pastTileMap.forEach((pCol, tk) => {
+          const hp = hoverPathMap.get(tk);
+          if (hp && hp.colorHex.toLowerCase() !== pCol.toLowerCase()) return;
+          const pt = proj(tk);
+          if (pt) this._drawBezelHex(ctx, pt.x, pt.y, effR, pCol, 0, tBorderOp, cState, bz, zoneAlpha);
+        });
+        recruitKeys.forEach((tk) => {
+          const pt = proj(tk);
+          if (pt) this._drawSpinningWhiteHexPair(ctx, pt, effR, cState, bz, zoneAlpha);
+        });
       }
 
       // 3. 3-HB Multi-Layer Cross-Fade Highlights (Button 2 Threat Map & Button 4 Target / Check Lock)

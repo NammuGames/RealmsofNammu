@@ -135,13 +135,15 @@
   };
 
   Proto.buildReadOnlyPresetFromSave = function(save) {
-    const fallback = global.NyxState?.getActivePreset?.() || { name: 'Classic', captureTarget: 3, winLength: 5, openingRadius: 2, boardRadius: 6 };
+    const fallback = global.NyxState?.getActivePreset?.() || { name: 'Classic', diagonals: true, visualAids: true, captureTarget: 3, winLength: 5, openingRadius: 2, boardRadius: 6 };
     if (!save) return { ...fallback, isDefault: false };
     const st = save.settings || save.snapshot || {};
     return {
       id: save.presetId || save.id || 'ro_preset',
       name: save.presetName || fallback.name || 'Classic',
       isDefault: false,
+      diagonals: st.diagonals ?? fallback.diagonals ?? true,
+      visualAids: st.visualAids ?? fallback.visualAids ?? true,
       captureTarget: st.captureTarget ?? fallback.captureTarget ?? 3,
       winLength: st.winLength ?? fallback.winLength ?? 5,
       openingRadius: st.openingRadius ?? fallback.openingRadius ?? 2,
@@ -302,7 +304,7 @@
               const draft = mc?.createDraft ? mc.createDraft({
                 game: 'nyx_nox_nott', name: entered, playerCount: nyx.getActiveRoster().length,
                 presetName: curPreset?.name || 'Classic', presetId: curPreset?.id,
-                settings: { winLength: nyx.winLength, captureTarget: nyx.config.captureTarget, openingRadius: nyx.openingRadius, boardRadius: nyx.boardRadius },
+                settings: { diagonals: nyx.diagonals !== false, visualAids: nyx.visualAids !== false, winLength: nyx.winLength, captureTarget: nyx.config.captureTarget, openingRadius: nyx.openingRadius, boardRadius: nyx.boardRadius },
                 roster: nyx.roster
               }, 'nyx_nox_nott') : null;
               if (draft) {
@@ -629,7 +631,7 @@
       playerCount: nyx.players?.length || nyx.getActiveRoster().length,
       presetName: curPreset?.name || 'Classic',
       presetId: curPreset?.id || null,
-      settings: { winLength: nyx.winLength, captureTarget: nyx.config.captureTarget, openingRadius: nyx.openingRadius, boardRadius: nyx.boardRadius },
+      settings: { diagonals: nyx.diagonals !== false, visualAids: nyx.visualAids !== false, winLength: nyx.winLength, captureTarget: nyx.config.captureTarget, openingRadius: nyx.openingRadius, boardRadius: nyx.boardRadius },
       roster: nyx.roster,
       rosterMeta,
       turnLog: global.NetTurnLog?.exportState?.() || null,

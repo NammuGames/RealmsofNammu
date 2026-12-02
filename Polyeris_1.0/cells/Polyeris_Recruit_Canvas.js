@@ -42,16 +42,26 @@
   const BASE_SPACING = 224;
   const BASE_TILE_RADIUS = 104;
 
-  // Puzzle UI_View_Button.js bottom hex bar scaled proportionally from 124px -> 208px (2 * 104)
-  const BAR_RATIO = (BASE_TILE_RADIUS * 2) / 124;
-  const NAME_BAR_CFG = {
-    barY: Math.round(37 * BAR_RATIO),
-    barWBase: Math.round(92 * BAR_RATIO),
-    barHBase: Math.round(24 * BAR_RATIO),
-    barApex: Math.round(8 * BAR_RATIO),
-    textY: Math.round(1 * BAR_RATIO),
-    textSize: Math.round(16 * BAR_RATIO)
-  };
+  function computeLockedHexApex(hBase) {
+    return Math.max(4, Math.round(Number(hBase || 0) / (2 * Math.sqrt(3))));
+  }
+
+  function createDefaultRecruitCanvasConfig() {
+    return {
+      tileRadius: 120,
+      gridSpacing: 228,
+      barWBase: 288,
+      barHBase: 84,
+      barX: 0,
+      barY: 104,
+      textX: 0,
+      textY: 4,
+      textSize: 48,
+      bardBtnTextSize: 48,
+      bardBtnLineSpacing: 54,
+      bardBtnTextY: 2
+    };
+  }
 
   function createDefaultBardRulesConfig() {
     return {
@@ -92,7 +102,14 @@
         createDefaultBardRulesConfig(),
         global.COSMOS_STATE?.bardRulesConfig || {}
       );
-      if (global.COSMOS_STATE) global.COSMOS_STATE.bardRulesConfig = this.bardRulesConfig;
+      this.recruitConfig = Object.assign(
+        createDefaultRecruitCanvasConfig(),
+        global.COSMOS_STATE?.recruitCanvasConfig || {}
+      );
+      if (global.COSMOS_STATE) {
+        global.COSMOS_STATE.bardRulesConfig = this.bardRulesConfig;
+        global.COSMOS_STATE.recruitCanvasConfig = this.recruitConfig;
+      }
     }
 
     isOpen() { return !!this.active; }
@@ -120,6 +137,22 @@
 
     exportBardRulesConfig() {
       return JSON.parse(JSON.stringify(this.bardRulesConfig));
+    }
+
+    setRecruitConfig(updates = {}) {
+      Object.assign(this.recruitConfig, updates);
+      if (global.COSMOS_STATE) global.COSMOS_STATE.recruitCanvasConfig = this.recruitConfig;
+      if (this.active && this.stage === 'grid') {
+        this._buildGridStage();
+        this._syncLayout();
+        this.engine?.root?.updateTransforms?.();
+      }
+    }
+
+    exportRecruitConfig() {
+      const out = JSON.parse(JSON.stringify(this.recruitConfig));
+      out.barApex = computeLockedHexApex(out.barHBase);
+      return out;
     }
 
     _ensureNodes(engine) {
@@ -393,11 +426,14 @@
         this.gridFrame.invalidateCache?.();
       }
 
-      const dx = BASE_SPACING;
-      const dy = BASE_SPACING * (Math.sqrt(3) * 0.5);
-      const wBase = BASE_TILE_RADIUS * Math.sqrt(3);
-      const hBase = BASE_TILE_RADIUS;
-      const apex = BASE_TILE_RADIUS * 0.5;
+      const rCfg = this.recruitConfig || createDefaultRecruitCanvasConfig();
+      const tileRadius = Math.max(32, Number(rCfg.tileRadius) || BASE_TILE_RADIUS);
+      const spacing = Math.max(40, Number(rCfg.gridSpacing) || BASE_SPACING);
+      const dx = spacing;
+      const dy = spacing * (Math.sqrt(3) * 0.5);
+      const wBase = tileRadius * Math.sqrt(3);
+      const hBase = tileRadius;
+      const apex = tileRadius * 0.5;
 
       RECRUIT_SLOTS.forEach((slot, idx) => {
         const cx = (slot.q + slot.r * 0.5) * dx;
@@ -429,42 +465,34 @@
         btn.addTrait({
           name: `recruit-slot-render-${slot.key}`,
           render(ctx) {
-            const highlighted = (self.cursorIdx === idx);
-            const { enabled: isActive } = self._getSlotActiveState(slot);
-
             if (slot.isBardRules) {
+              const bCfg = self.recruitConfig || createDefaultRecruitCanvasConfig();
+              const bSize = Math.max(10, Number(bCfg.bardBtnTextSize) || 48);
+              const bHalfGap = (Number.isFinite(Number(bCfg.bardBtnLineSpacing)) ? Number(bCfg.bardBtnLineSpacing) : 54) * 0.5;
+              const bOffsetY = Number.isFinite(Number(bCfg.bardBtnTextY)) ? Number(bCfg.bardBtnTextY) : 2;
               ctx.save();
               ctx.textAlign = 'center';
               ctx.textBaseline = 'middle';
-              ctx.font = `400 34px ${FONT_FAMILY()}`;
-              ctx.fillStyle = highlighted ? '#fff700' : '#ffffff';
-              ctx.fillText('Bard', 0, -20);
-              ctx.fillText('Rules', 0, 22);
+              ctx.font = `400 ${bSize}px ${FONT_FAMILY()}`;
+              ctx.fillStyle = '#ffffff';
+              ctx.fillText('Bard', 0, bOffsetY - bHalfGap);
+              ctx.fillText('Rules', 0, bOffsetY + bHalfGap);
               ctx.restore();
               return;
             }
 
             // Render CheTo (ghosted if unaffordable/unavailable, active if valid)
             if (global.ChetoRenderer) {
+              const { enabled: isActive } = self._getSlotActiveState(slot);
               ctx.save();
               if (!isActive) ctx.globalAlpha *= 0.35;
-              global.ChetoRenderer.renderCheto(ctx, 0, 0, BASE_TILE_RADIUS * 0.92, slot.key, {
+              global.ChetoRenderer.renderCheto(ctx, 0, 0, tileRadius * 0.92, slot.key, {
                 activeBaseShape: player.shapeKey || 'triangle',
                 baseOrientation: player.orientation || 'pointy',
                 chetoColor: player.colorKey || 'shift',
                 bardMode: false
               });
               ctx.restore();
-            }
-
-            // Highlighted CheTo shows FULL-COLOR bottom hex name tag ("<Cheto_Name>, #")
-            if (highlighted) {
-              const tag = self._getSlotTagText(slot);
-              if (global.UIViewButton?.drawBottomHexBar) {
-                global.UIViewButton.drawBottomHexBar(ctx, tag, ownerHex, '#ffffff', NAME_BAR_CFG);
-              } else {
-                self._drawFallbackNameBar(ctx, tag, ownerHex);
-              }
             }
           }
         });
@@ -487,6 +515,55 @@
 
         this.gridFrame.addChild(btn);
       });
+
+      // Top overlay pass so the highlighted CheTo's 100%-opaque name tag renders above all slots
+      const tagOverlay = new HexNode({
+        id: 'polyeris-recruit-nametag-overlay',
+        position: { x: 0, y: 0 },
+        wBase: BASE_W, hBase: BASE_H, apex: BASE_APEX, orientation: 'flat',
+        cacheBezel: false,
+        inert: true,
+        pointerEvents: 'none',
+        style: { bgOpacity: 0, innerHighlight: { enabled: false }, outerHighlight: { enabled: false } }
+      });
+      tagOverlay.addTrait({
+        name: 'recruit-nametag-overlay-render',
+        render(ctx) {
+          const idx = self.cursorIdx;
+          const slot = RECRUIT_SLOTS[idx];
+          if (!slot || slot.isBardRules) return;
+          const curCfg = self.recruitConfig || createDefaultRecruitCanvasConfig();
+          const curSpacing = Math.max(40, Number(curCfg.gridSpacing) || BASE_SPACING);
+          const curDx = curSpacing;
+          const curDy = curSpacing * (Math.sqrt(3) * 0.5);
+          const slotX = (slot.q + slot.r * 0.5) * curDx;
+          const slotY = slot.r * curDy;
+          const tag = self._getSlotTagText(slot);
+          const barCfg = Object.assign({}, curCfg, {
+            barApex: computeLockedHexApex(curCfg.barHBase),
+            bgOpacity: 1.0,
+            strokeOpacity: 1.0,
+            innerSpread: 8,
+            innerIntensity: 0.80,
+            innerSteps: 3,
+            outerBlur: 8,
+            outerIntensity: 0.80,
+            outerSteps: 3,
+            forceOpaque: true,
+            fontFamily: FONT_FAMILY()
+          });
+
+          ctx.save();
+          ctx.translate(slotX, slotY);
+          if (global.UIViewButton?.drawBottomHexBar) {
+            global.UIViewButton.drawBottomHexBar(ctx, tag, ownerHex, '#ffffff', barCfg);
+          } else {
+            self._drawFallbackNameBar(ctx, tag, ownerHex, barCfg);
+          }
+          ctx.restore();
+        }
+      });
+      this.gridFrame.addChild(tagOverlay);
     }
 
     _syncSlotCursorStyles() {
@@ -517,25 +594,28 @@
       });
     }
 
-    _drawFallbackNameBar(ctx, label, primColor) {
-      const cfg = NAME_BAR_CFG;
-      const hw = cfg.barWBase * 0.5, hh = cfg.barHBase * 0.5, ap = cfg.barApex;
+    _drawFallbackNameBar(ctx, label, primColor, cfg = this.recruitConfig) {
+      const barW = cfg?.barWBase ?? 288;
+      const barH = cfg?.barHBase ?? 84;
+      const ap = cfg?.barApex ?? computeLockedHexApex(barH);
+      const hw = barW * 0.5, hh = barH * 0.5;
       ctx.save();
-      ctx.translate(0, cfg.barY);
+      ctx.globalAlpha = 1.0;
+      ctx.translate(cfg?.barX || 0, cfg?.barY ?? 104);
       ctx.beginPath();
       ctx.moveTo(-hw, -hh); ctx.lineTo(hw, -hh); ctx.lineTo(hw + ap, 0);
       ctx.lineTo(hw, hh); ctx.lineTo(-hw, hh); ctx.lineTo(-(hw + ap), 0);
       ctx.closePath();
-      ctx.fillStyle = 'rgba(0,0,0,0.95)';
+      ctx.fillStyle = '#000000';
       ctx.fill();
       ctx.strokeStyle = primColor || '#38bdf8';
       ctx.lineWidth = 2;
       ctx.stroke();
       ctx.fillStyle = '#ffffff';
-      ctx.font = `bold ${cfg.textSize}px ${FONT_FAMILY()}`;
+      ctx.font = `bold ${cfg?.textSize ?? 48}px ${FONT_FAMILY()}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(label, 0, cfg.textY);
+      ctx.fillText(label, cfg?.textX || 0, cfg?.textY ?? 4);
       ctx.restore();
     }
 

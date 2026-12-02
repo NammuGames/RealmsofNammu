@@ -171,6 +171,7 @@
       this.lastMove = null;              // { fromKey, toKey, ownerSlot }
       this.pastMovePaths = [];           // [{ ownerSlot, colorHex, tiles: string[], seq }]
       this._pastMoveSeq = 0;
+      this.turnHistory = [];             // Flip Book history: [{ beforeSnap, pathEntry }]
       this.gameStarted = false;
       this.gameOver = false;
       this.winnerSlot = null;
@@ -329,6 +330,7 @@
       this.lastMove = null;
       this.pastMovePaths = [];
       this._pastMoveSeq = 0;
+      this.turnHistory = [];
       this.gameStarted = false;
       this.gameOver = false;
       this.winnerSlot = null;
@@ -424,6 +426,7 @@
       this.lastMove = null;
       this.pastMovePaths = [];
       this._pastMoveSeq = 0;
+      this.turnHistory = [];
       this.gameStarted = true;
       this.gameOver = false;
       this.winnerSlot = null;
@@ -484,7 +487,7 @@
       this.pastMovePaths = this.pastMovePaths.filter(e => e && e.ownerSlot !== ownerSlot);
     }
 
-    recordPastMovePath(ownerSlot, colorHex, tiles, hasStepJoint = false) {
+    recordPastMovePath(ownerSlot, colorHex, tiles, hasStepJoint = false, extraPaths = null, isRecruit = false) {
       if (!Array.isArray(this.pastMovePaths)) this.pastMovePaths = [];
       this.clearPastMovePathForOwner(ownerSlot);
       if (!Array.isArray(tiles) || tiles.length === 0) return null;
@@ -493,7 +496,11 @@
         ownerSlot,
         colorHex: colorHex || '#ffffff',
         tiles: tiles.slice(),
+        extraPaths: Array.isArray(extraPaths)
+          ? extraPaths.map(p => (Array.isArray(p) ? p.slice() : [])).filter(p => p.length > 0)
+          : [],
         hasStepJoint: !!hasStepJoint,
+        isRecruit: !!isRecruit,
         seq: this._pastMoveSeq
       };
       this.pastMovePaths.push(entry);
@@ -509,11 +516,78 @@
         zoneOwners: cp(this.zoneOwners), board: Array.from(this.board.entries()),
         enPassantTarget: cp(this.enPassantTarget), lastMove: cp(this.lastMove),
         pastMovePaths: cp(this.pastMovePaths || []), _pastMoveSeq: this._pastMoveSeq || 0,
+        turnHistory: cp(this.turnHistory || []),
         pendingStep: cp(this.pendingStep), pendingPromotion: cp(this.pendingPromotion),
         pendingRecruit: cp(this.pendingRecruit), pendingEmergencyRescue: cp(this.pendingEmergencyRescue),
         gameStarted: !!this.gameStarted, gameOver: !!this.gameOver,
         winnerSlot: this.winnerSlot, endReason: this.endReason
       };
+    }
+
+    captureFlipSnap() {
+      const cp = (v) => (v ? JSON.parse(JSON.stringify(v)) : null);
+      const cells = [];
+      this.board.forEach((cell, k) => {
+        if (cell && (cell.piece || cell.bard)) {
+          cells.push([k, cp(cell.piece), cp(cell.bard)]);
+        }
+      });
+      return {
+        turnCursor: this.turnCursor || 0,
+        turnNumber: this.turnNumber || 1,
+        zoneOwners: cp(this.zoneOwners || []),
+        players: (this.players || []).map(p => ({
+          slotIdx: p.slotIdx,
+          points: p.points || 0,
+          eliminated: !!p.eliminated,
+          inCheck: !!p.inCheck,
+          kingMigrated: !!p.kingMigrated
+        })),
+        pastMovePaths: cp(this.pastMovePaths || []),
+        _pastMoveSeq: this._pastMoveSeq || 0,
+        enPassantTarget: cp(this.enPassantTarget),
+        lastMove: cp(this.lastMove),
+        gameOver: !!this.gameOver,
+        winnerSlot: this.winnerSlot ?? null,
+        endReason: this.endReason || null,
+        cells
+      };
+    }
+
+    restoreFlipSnap(snap, causalPathEntry = undefined) {
+      if (!snap || typeof snap !== 'object') return false;
+      const cp = (v, fb = null) => (v ? JSON.parse(JSON.stringify(v)) : fb);
+      this.board.clear();
+      (snap.cells || []).forEach(([k, piece, bard]) => {
+        this.board.set(k, { piece: cp(piece), bard: cp(bard) });
+      });
+      (snap.players || []).forEach(sp => {
+        const p = this.players.find(x => x.slotIdx === sp.slotIdx);
+        if (p) {
+          p.points = sp.points || 0;
+          p.eliminated = !!sp.eliminated;
+          p.inCheck = !!sp.inCheck;
+          p.kingMigrated = !!sp.kingMigrated;
+        }
+      });
+      if (Array.isArray(snap.zoneOwners)) this.zoneOwners = cp(snap.zoneOwners);
+      if (typeof snap.turnCursor === 'number') this.turnCursor = snap.turnCursor;
+      if (typeof snap.turnNumber === 'number') this.turnNumber = snap.turnNumber;
+      this.enPassantTarget = cp(snap.enPassantTarget);
+      this.lastMove = cp(snap.lastMove);
+      this.gameOver = !!snap.gameOver;
+      this.winnerSlot = snap.winnerSlot ?? null;
+      this.endReason = snap.endReason || null;
+      if (causalPathEntry !== undefined) {
+        const base = Array.isArray(snap.pastMovePaths) ? cp(snap.pastMovePaths, []) : [];
+        this.pastMovePaths = causalPathEntry
+          ? base.filter(e => e && e.ownerSlot !== causalPathEntry.ownerSlot).concat([cp(causalPathEntry)])
+          : base;
+      } else {
+        this.pastMovePaths = Array.isArray(snap.pastMovePaths) ? cp(snap.pastMovePaths, []) : [];
+        this._pastMoveSeq = Number(snap._pastMoveSeq) || 0;
+      }
+      return true;
     }
 
     importMatchSnapshot(snap) {
@@ -537,6 +611,7 @@
       this.lastMove = cp(snap.lastMove);
       this.pastMovePaths = Array.isArray(snap.pastMovePaths) ? cp(snap.pastMovePaths, []) : [];
       this._pastMoveSeq = Number(snap._pastMoveSeq) || this.pastMovePaths.reduce((m, e) => Math.max(m, e?.seq || 0), 0);
+      this.turnHistory = Array.isArray(snap.turnHistory) ? cp(snap.turnHistory, []) : [];
       this.pendingStep = cp(snap.pendingStep);
       this.pendingPromotion = cp(snap.pendingPromotion);
       this.pendingRecruit = cp(snap.pendingRecruit);

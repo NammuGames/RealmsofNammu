@@ -195,9 +195,20 @@
       const wBase = cfg?.barWBase ?? 92;
       const hBase = cfg?.barHBase ?? 24;
       const apex = cfg?.barApex ?? 8;
+      const barX = cfg?.barX ?? 0;
       const barY = cfg?.barY ?? 37;
+      const textX = cfg?.textX ?? 0;
       const textY = cfg?.textY ?? 1;
       const textSize = cfg?.textSize ?? 16;
+      const bgOpacity = cfg?.bgOpacity ?? 0.95;
+      const strokeOpacity = cfg?.strokeOpacity ?? 0.80;
+      const innerSpread = cfg?.innerSpread ?? 4;
+      const innerIntensity = cfg?.innerIntensity ?? 0.80;
+      const innerSteps = cfg?.innerSteps ?? 3;
+      const outerBlur = cfg?.outerBlur ?? 6;
+      const outerIntensity = cfg?.outerIntensity ?? 0.60;
+      const outerSteps = cfg?.outerSteps ?? 3;
+      const fontFamily = cfg?.fontFamily || '"Sci-Fae", "SciFaePseudoScript10", "SciFae Pseudo Script 1.0", sans-serif';
       const verts = geom
         ? geom.getVertices(wBase, hBase, apex, 'flat')
         : [
@@ -208,23 +219,24 @@
           ];
 
       ctx.save();
-      ctx.translate(0, barY);
+      if (cfg?.forceOpaque) ctx.globalAlpha = 1.0;
+      ctx.translate(barX, barY);
 
       if (bezel) {
         bezel.renderFrameBezel(ctx, verts, {
           bgColor: '#000000',
-          bgOpacity: 0.95,
+          bgOpacity,
           strokeColor: secColor || '#ffffff',
-          strokeOpacity: 0.80,
-          innerHighlight: { enabled: true, color: primColor, sharpEdgeColor: primColor, spread: 4, intensity: 0.80, lineWidth: 1.0 },
-          outerHighlight: { enabled: true, color: secColor, sharpEdgeColor: secColor, blur: 6, intensity: 0.60, lineWidth: 1.5 }
+          strokeOpacity,
+          innerHighlight: { enabled: true, color: primColor, sharpEdgeColor: primColor, spread: innerSpread, intensity: innerIntensity, steps: innerSteps, lineWidth: 1.0 },
+          outerHighlight: { enabled: true, color: secColor, sharpEdgeColor: secColor, blur: outerBlur, intensity: outerIntensity, steps: outerSteps, lineWidth: 1.5 }
         });
       } else {
         ctx.beginPath();
         ctx.moveTo(verts[0].x, verts[0].y);
         for (let i = 1; i < verts.length; i++) ctx.lineTo(verts[i].x, verts[i].y);
         ctx.closePath();
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.95)';
+        ctx.fillStyle = bgOpacity >= 0.999 ? '#000000' : `rgba(0, 0, 0, ${bgOpacity})`;
         ctx.fill();
         ctx.strokeStyle = secColor || '#ffffff';
         ctx.lineWidth = 1.4;
@@ -232,10 +244,10 @@
       }
 
       ctx.fillStyle = '#ffffff';
-      ctx.font = `bold ${textSize}px "Sci-Fae", "SciFaePseudoScript10", "SciFae Pseudo Script 1.0", sans-serif`;
+      ctx.font = `bold ${textSize}px ${fontFamily}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(label, 0, textY);
+      ctx.fillText(label, textX, textY);
       ctx.restore();
     }
   }

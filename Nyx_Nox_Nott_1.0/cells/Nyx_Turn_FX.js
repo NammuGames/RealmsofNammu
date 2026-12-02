@@ -426,6 +426,110 @@
         this._drawArchBookendNode(ctx, pB, timeSec, hexWidth, anim.rgb, effAlpha);
       }
     }
+
+    _drawAidNode(ctx, pt, colorHex, scale, time, idx, alpha) {
+      if (!pt || alpha <= 0.005) return;
+      const pulse = 1.0 + 0.12 * Math.sin(time * 3.0 + idx);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 9.6 * scale * pulse, 0, Math.PI * 2);
+      ctx.fillStyle = colorHex;
+      ctx.globalAlpha = 0.35 * alpha;
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 7.7 * scale * pulse, 0, Math.PI * 2);
+      ctx.strokeStyle = colorHex;
+      ctx.lineWidth = Math.max(1.0, 2.0 * scale);
+      ctx.globalAlpha = 0.90 * alpha;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 3.5 * scale * pulse, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.globalAlpha = alpha;
+      ctx.fill();
+      ctx.restore();
+    }
+
+    _drawAidLine(ctx, p0, p1, colorHex, scale, time, alpha) {
+      if (!p0 || !p1 || alpha <= 0.005) return;
+      const shimmer = Math.sin(time * 26) * 0.8 + Math.cos(time * 42) * 0.4;
+      const coreW = Math.max(0.8, (2.0 + shimmer * 0.5) * scale);
+      const glowW = Math.max(1.8, (8.0 + shimmer * 1.5) * scale);
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.strokeStyle = colorHex;
+      ctx.lineWidth = glowW;
+      ctx.globalAlpha = 0.45 * alpha;
+      ctx.stroke();
+      ctx.lineWidth = Math.max(1.2, glowW * 0.52);
+      ctx.globalAlpha = 0.85 * alpha;
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = coreW;
+      ctx.globalAlpha = alpha;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    renderVisualAids(ctx, renderer, nyx, rules, math, cState, bz, effR, objAlpha = 1.0) {
+      const mode = renderer?.visualAidMode;
+      if (!mode || !ctx || !nyx || nyx.visualAids === false || !rules || !math || !nyx.matchStarted || nyx.gameOver) return;
+      if (!renderer._canLocalActOnBoard?.() || renderer._isModalBlocking?.()) return;
+      const active = nyx.getActivePlayer?.();
+      if (!active || active.type !== 'human') return;
+      const origin = renderer.stagedPlacement || renderer.placementCursor;
+      if (!origin) return;
+
+      const isLance = mode.endsWith('_lance');
+      if (isLance && nyx.diagonals === false) return;
+      const axes = isLance ? (rules.DIAGONAL_AXES || []) : (rules.PRIMARY_AXES || []);
+      if (!axes.length) return;
+      const colorHex = this.getSpellColor(active.color).hex;
+      const boardR = nyx.boardRadius ?? 6;
+
+      if (mode.startsWith('align_')) {
+        const tBgOp = (cState.tileBgOpacity ?? 0.20) * objAlpha;
+        const tBorderOp = (cState.tileBorderOpacity ?? 0.60) * objAlpha;
+        for (let i = 0; i < axes.length; i++) {
+          const [adq, adr] = axes[i];
+          for (const sign of [1, -1]) {
+            const dq = adq * sign, dr = adr * sign;
+            for (let step = 1; ; step++) {
+              const tq = origin.q + dq * step, tr = origin.r + dr * step;
+              if (!rules.isInsideBoard(tq, tr, boardR)) break;
+              const pt = math.hexToScreen(tq, tr, renderer.originX, renderer.originY, renderer.hexRadius);
+              global.NyxBoardFX?.drawBoardBezelHex?.(ctx, math, cState, bz, renderer.zoom, pt.x, pt.y, effR, colorHex, colorHex, tBgOp, tBorderOp);
+            }
+          }
+        }
+        return;
+      }
+
+      const scale = renderer.hexRadius / 30;
+      const time = nowMs() * 0.001;
+      const p0 = math.hexToScreen(origin.q, origin.r, renderer.originX, renderer.originY, renderer.hexRadius);
+      const rays = [];
+      for (let i = 0; i < axes.length; i++) {
+        const [adq, adr] = axes[i];
+        for (const sign of [1, -1]) {
+          const eq = origin.q + adq * sign * 3, er = origin.r + adr * sign * 3;
+          rays.push({
+            pEnd: math.hexToScreen(eq, er, renderer.originX, renderer.originY, renderer.hexRadius),
+            onBoard: rules.isInsideBoard(eq, er, boardR)
+          });
+        }
+      }
+      const drawRay = (r, a) => {
+        this._drawAidLine(ctx, p0, r.pEnd, colorHex, scale, time, a);
+        this._drawAidNode(ctx, r.pEnd, colorHex, scale, time, 3, a);
+      };
+      for (let i = 0; i < rays.length; i++) if (!rays[i].onBoard) drawRay(rays[i], 0.35 * objAlpha);
+      for (let i = 0; i < rays.length; i++) if (rays[i].onBoard) drawRay(rays[i], objAlpha);
+      this._drawAidNode(ctx, p0, colorHex, scale, time, 0, objAlpha);
+    }
   }
 
   const instance = new NyxTurnFXClass();

@@ -163,11 +163,23 @@
 
     const hostId = this.myPeerId;
     const hostMeta = this.peerMeta.get(hostId) || { name: 'Host' };
-    const prevByOwner = new Map();
-    (this.roomSeats || []).forEach(s => {
-      if (!s || !s.ownerPeerId || s.active === false) return;
-      if (!prevByOwner.has(s.ownerPeerId)) prevByOwner.set(s.ownerPeerId, []);
-      prevByOwner.get(s.ownerPeerId).push(s);
+    const prevSeats = Array.isArray(this.roomSeats) ? this.roomSeats : [];
+    const prevHostCount = prevSeats.filter(s => s && s.active !== false && s.ownerPeerId === hostId).length;
+
+    const targets = new Map();
+    if (prevHostCount > 0) {
+      targets.set(hostId, { isHost: true, devName: hostMeta.name || 'Host', count: prevHostCount, prefs: [] });
+    } else {
+      const hostPrefs = (this._collectLocalSeatPrefs(gid) || []).slice(0, 6);
+      targets.set(hostId, { isHost: true, devName: hostMeta.name || 'Host', count: hostPrefs.length, prefs: hostPrefs });
+    }
+    this.connections.forEach((_, pid) => {
+      if (pid === hostId) return;
+      const meta = this.peerMeta.get(pid) || {};
+      if (!meta.guestNum) { meta.guestNum = this._allocateGuestNumber(pid); this.peerMeta.set(pid, meta); }
+      const prefs = Array.isArray(meta.seatPrefs) ? meta.seatPrefs : [];
+      const cnt = Math.max(0, Math.min(6, meta.localPlayerCount ?? (prefs.length || 1)));
+      targets.set(pid, { isHost: false, devName: meta.name || `Guest ${meta.guestNum}`, count: cnt, prefs });
     });
 
     const usedColors = new Set(), usedShapeKeys = new Set(), usedShapePairs = new Set();
@@ -191,46 +203,35 @@
       return out;
     };
 
+    const keptCount = new Map();
+
     if (gid === 'polyeris') {
       const zones = Array.from({ length: 6 }, (_, z) => this._makeGhostSeat('polyeris', z));
       const overflow = [];
-      const hostPrev = prevByOwner.get(hostId) || [];
-      if (hostPrev.length > 0) {
-        hostPrev.forEach((ps, idx) => {
-          const tIdx = (ps.zoneIndex >= 0 && ps.zoneIndex < 6 && !zones[ps.zoneIndex].active)
-            ? ps.zoneIndex : zones.findIndex(z => !z.active);
-          const seat = this._makeSeatDefaults('polyeris', tIdx >= 0 ? tIdx : (6 + overflow.length), hostId, hostMeta.name || 'Host', true, null, ps);
-          trackSeat(seat);
-          if (tIdx >= 0) zones[tIdx] = seat;
-          else overflow.push(seat);
-        });
-      } else {
-        const hostPrefs = this._collectLocalSeatPrefs('polyeris') || [];
-        hostPrefs.slice(0, 6).forEach((rawPref, idx) => {
-          const seat = this._makeSeatDefaults('polyeris', idx, hostId, hostMeta.name || 'Host', true, resolveFreshPref(rawPref, idx), null);
-          trackSeat(seat);
-          zones[idx] = seat;
-        });
-      }
+      const placePoly = (prefIdx, pid, t, prevSeat) => {
+        const idxHint = (prefIdx >= 0 && prefIdx < 6 && !zones[prefIdx].active) ? prefIdx : zones.findIndex(z => !z.active);
+        const slotIdx = idxHint >= 0 ? idxHint : (6 + overflow.length);
+        const k = keptCount.get(pid) || 0;
+        const pref = prevSeat ? null : resolveFreshPref(t.prefs[k] || null, slotIdx);
+        const seat = this._makeSeatDefaults('polyeris', slotIdx, pid, t.devName, t.isHost, pref, prevSeat);
+        keptCount.set(pid, k + 1);
+        trackSeat(seat);
+        if (idxHint >= 0) zones[idxHint] = seat;
+        else overflow.push(seat);
+      };
 
-      this.connections.forEach((_, pid) => {
-        if (pid === hostId) return;
-        const meta = this.peerMeta.get(pid) || {};
-        if (!meta.guestNum) { meta.guestNum = this._allocateGuestNumber(pid); this.peerMeta.set(pid, meta); }
-        const prevList = prevByOwner.get(pid) || [];
-        const prefs = Array.isArray(meta.seatPrefs) ? meta.seatPrefs : [];
-        const cnt = Math.max(0, Math.min(6, meta.localPlayerCount ?? (prefs.length || 1)));
-        for (let k = 0; k < cnt; k++) {
-          const prevSeat = prevList[k] || null;
-          const tIdx = (prevSeat && prevSeat.zoneIndex >= 0 && prevSeat.zoneIndex < 6 && !zones[prevSeat.zoneIndex].active)
-            ? prevSeat.zoneIndex : zones.findIndex(z => !z.active);
-          const slotIdx = tIdx >= 0 ? tIdx : (6 + overflow.length);
-          const pref = prevSeat ? null : resolveFreshPref(prefs[k] || null, slotIdx);
-          const seat = this._makeSeatDefaults('polyeris', slotIdx, pid, meta.name || `Guest ${meta.guestNum}`, false, pref, prevSeat);
-          trackSeat(seat);
-          if (tIdx >= 0) zones[tIdx] = seat;
-          else overflow.push(seat);
-        }
+      // Pass 1: preserve existing active seats in their current zone/overflow positions across peers
+      prevSeats.forEach((s, i) => {
+        if (!s || s.active === false || !s.ownerPeerId || !targets.has(s.ownerPeerId)) return;
+        const t = targets.get(s.ownerPeerId);
+        if ((keptCount.get(s.ownerPeerId) || 0) >= t.count) return;
+        const zPref = (s.zoneIndex >= 0 && s.zoneIndex < 6) ? s.zoneIndex : i;
+        placePoly(zPref, s.ownerPeerId, t, s);
+      });
+
+      // Pass 2: place any newly added seats into remaining empty zones / overflow
+      targets.forEach((t, pid) => {
+        while ((keptCount.get(pid) || 0) < t.count) placePoly(-1, pid, t, null);
       });
 
       this.roomSeats = [...zones, ...overflow];
@@ -238,39 +239,35 @@
       return this.roomSeats;
     }
 
-    // Puzzle or Nyx (contiguous active seats in queue order, padded with trailing ghost slots up to 6)
+    // Puzzle or Nyx: preserve existing interwoven active seat order, append new seats, pad trailing ghosts to 6
     const seats = [];
-    const hostPrev = prevByOwner.get(hostId) || [];
-    if (hostPrev.length > 0) {
-      hostPrev.forEach(prev => {
-        const seat = this._makeSeatDefaults(gid, seats.length, hostId, hostMeta.name || 'Host', true, null, prev);
-        trackSeat(seat);
-        seats.push(seat);
-      });
-    } else {
-      const hostPrefs = this._collectLocalSeatPrefs(gid) || [];
-      hostPrefs.slice(0, 6).forEach((rawPref, idx) => {
-        const seat = this._makeSeatDefaults(gid, seats.length, hostId, hostMeta.name || 'Host', true, resolveFreshPref(rawPref, idx), null);
-        trackSeat(seat);
-        seats.push(seat);
-      });
-    }
+    const pushContig = (pid, t, prevSeat) => {
+      const k = keptCount.get(pid) || 0;
+      const pref = prevSeat ? null : resolveFreshPref(t.prefs[k] || null, seats.length);
+      const seat = this._makeSeatDefaults(gid, seats.length, pid, t.devName, t.isHost, pref, prevSeat);
+      keptCount.set(pid, k + 1);
+      trackSeat(seat);
+      seats.push(seat);
+    };
+
+    prevSeats.forEach(s => {
+      if (!s || s.active === false || !s.ownerPeerId || !targets.has(s.ownerPeerId)) return;
+      const t = targets.get(s.ownerPeerId);
+      if ((keptCount.get(s.ownerPeerId) || 0) >= t.count) return;
+      pushContig(s.ownerPeerId, t, s);
+    });
+
+    targets.forEach((t, pid) => {
+      while ((keptCount.get(pid) || 0) < t.count) pushContig(pid, t, null);
+    });
 
     this.connections.forEach((_, pid) => {
       if (pid === hostId) return;
-      const meta = this.peerMeta.get(pid) || {};
-      if (!meta.guestNum) { meta.guestNum = this._allocateGuestNumber(pid); this.peerMeta.set(pid, meta); }
-      const prevList = prevByOwner.get(pid) || [];
-      const prefs = Array.isArray(meta.seatPrefs) ? meta.seatPrefs : [];
-      const cnt = Math.max(0, Math.min(6, meta.localPlayerCount ?? (prefs.length || 1)));
-      meta.seatIndex = seats.length;
-      this.peerMeta.set(pid, meta);
-      for (let k = 0; k < cnt; k++) {
-        const prevSeat = prevList[k] || null;
-        const pref = prevSeat ? null : resolveFreshPref(prefs[k] || null, seats.length);
-        const seat = this._makeSeatDefaults(gid, seats.length, pid, meta.name || `Guest ${meta.guestNum}`, false, pref, prevSeat);
-        trackSeat(seat);
-        seats.push(seat);
+      const meta = this.peerMeta.get(pid);
+      if (meta) {
+        const firstIdx = seats.findIndex(s => s && s.active !== false && s.ownerPeerId === pid);
+        meta.seatIndex = firstIdx >= 0 ? firstIdx : seats.length;
+        this.peerMeta.set(pid, meta);
       }
     });
 

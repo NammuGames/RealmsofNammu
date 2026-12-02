@@ -45,11 +45,41 @@
     return !!(this.foregroundOverlay && this.foregroundOverlay.visible);
   };
 
+  Proto._getActivePromoPopup = function() {
+    const ov = this.studioOverlay;
+    return (ov && ov.visible && ov.id === 'polyeris-promo-popup') ? ov : null;
+  };
+
+  Proto._hitTestPromoPopup = function(sx, sy) {
+    const ov = this._getActivePromoPopup();
+    if (!ov) return null;
+    const hit = this.hitTestNode(ov, sx, sy);
+    if (hit) return hit;
+
+    const menu = global.PolyerisMenuAndHUD;
+    const allowed = [
+      menu?.leftButtons?.[0], // Cancel
+      menu?.leftButtons?.[3], // Left Arrow
+      menu?.leftButtons?.[4], // Right Arrow
+      menu?.rightButtons?.[5] // Confirm
+    ];
+    for (let i = 0; i < allowed.length; i++) {
+      const btn = allowed[i];
+      if (btn && btn.visible && !btn.inert && !btn.ghost && btn.containsScreenPoint?.(sx, sy)) {
+        return btn;
+      }
+    }
+    return null;
+  };
+
   Proto.hitTestActiveLayer = function(sx, sy) {
     if (this.hasForegroundOverlay()) {
       return this.hitTestNode(this.foregroundRoot, sx, sy);
     }
     if (!this.baseLayerVisible || !this.baseLayerInteractive) return null;
+    if (this._getActivePromoPopup()) {
+      return this._hitTestPromoPopup(sx, sy);
+    }
     return this.hitTestNode(this.root, sx, sy);
   };
 
@@ -140,6 +170,8 @@
             if (btnPlace && btnPlace.containsScreenPoint?.(pos.x, pos.y)) hit = btnPlace;
           }
         }
+      } else if (this._getActivePromoPopup()) {
+        hit = this._hitTestPromoPopup(pos.x, pos.y);
       } else {
         hit = this.hitTestNode(this.root, pos.x, pos.y);
       }
@@ -315,7 +347,7 @@
 
     this.canvas.addEventListener('wheel', (e) => {
       if (this.hasForegroundOverlay() || !this.baseLayerVisible || !this.baseLayerInteractive) return;
-      if (global.TurnConfirmPopup?.isOpen?.() || global.GameSettingsRenamePopup?.isOpen?.()) return;
+      if (global.TurnConfirmPopup?.isOpen?.() || global.GameSettingsRenamePopup?.isOpen?.() || this._getActivePromoPopup()) return;
       const pos = getPos(e);
       const hit = this.hitTestNode(this.root, pos.x, pos.y);
       if (hit) {

@@ -317,13 +317,6 @@
     }
   };
 
-  proto._wireDrawerButtons = function(dom) {
-    const btnSave = dom?.btnExportMemoryCard || document.getElementById('btn-export-memory-card');
-    const btnLoad = dom?.btnImportMemoryCard || document.getElementById('btn-import-memory-card');
-    btnSave?.addEventListener('click', () => { this.downloadMemoryCard(); global.AudioSynth?.playClick?.(); });
-    btnLoad?.addEventListener('click', () => { this.promptImport(); global.AudioSynth?.playClick?.(); });
-  };
-
   const instance = new MCM();
   global.MemoryCardManager = instance;
   global.ROLL_CALL = global.ROLL_CALL || new Map();

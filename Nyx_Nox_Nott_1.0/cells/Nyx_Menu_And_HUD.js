@@ -494,11 +494,28 @@
           mk('nyx-r-capreq', '', true, () => {
             const st = global.NyxState;
             const req = st?.effectiveCaptureTarget || st?.getEffectiveCaptureTarget?.() || 5;
-            return { tuneKey: 'capreq', lines: ['Capture', String(req)] };
-          }, null, true),
-          mk('nyx-r-align', '', true, () => ({
-            tuneKey: 'align', lines: ['Align', String(global.NyxState?.winLength || 5)]
-          }), null, true),
+            const aidsOn = st?.visualAids !== false;
+            const aid = aidsOn ? global.NyxRenderer?.visualAidMode : null;
+            const isCap = aid === 'capture_rook' || aid === 'capture_lance';
+            return {
+              tuneKey: 'capreq',
+              lines: ['Capture', String(req)],
+              borderColor: isCap ? '#ff9214' : '#10f000',
+              isDouble: isCap
+            };
+          }, () => global.NyxRenderer?.cycleVisualAid?.('capture')),
+          mk('nyx-r-align', '', true, () => {
+            const st = global.NyxState;
+            const aidsOn = st?.visualAids !== false;
+            const aid = aidsOn ? global.NyxRenderer?.visualAidMode : null;
+            const isAlign = aid === 'align_rook' || aid === 'align_lance';
+            return {
+              tuneKey: 'align',
+              lines: ['Align', String(st?.winLength || 5)],
+              borderColor: isAlign ? '#ff9214' : '#10f000',
+              isDouble: isAlign
+            };
+          }, () => global.NyxRenderer?.cycleVisualAid?.('align')),
           mk('nyx-r-place', 'SPC', true, () => ({ tuneKey: 'place', text: 'Place' }), () => global.NyxRenderer?.confirmPlacementCursor?.()),
           mk('nyx-r-end', 'ENT', true, () => {
             const log = global.NetTurnLog;
@@ -543,7 +560,13 @@
       if (wantMode === 'room') {
         const st = global.RoomStatCanvas?.getButtonStatesForSidebar?.();
         if (st) {
-          st.leftGhosts.forEach((g, i) => { if (this.leftButtons[i]) this.leftButtons[i].ghost = !!g; });
+          const editActive = !!(st.rightBtns?.[0]?.active || st.rightBtns?.[1]?.active || st.rightBtns?.[2]?.active);
+          st.leftGhosts.forEach((g, i) => {
+            const b = this.leftButtons[i];
+            if (!b) return;
+            b.ghost = !!g;
+            if (i === 3 || i === 4) b.setHighlight?.(!g && editActive);
+          });
           st.rightBtns.forEach((rb, i) => { if (this.rightButtons[i]) this.rightButtons[i].ghost = !!rb.ghost; });
         }
       } else if (wantMode === 'stat_canvas') {
@@ -563,8 +586,10 @@
         if (this.leftButtons[0]) this.leftButtons[0].ghost = false;
         if (this.leftButtons[1]) this.leftButtons[1].ghost = false;
         if (this.leftButtons[2]) this.leftButtons[2].ghost = false;
-        if (this.leftButtons[3]) this.leftButtons[3].ghost = ro || !isAct || this._rosterPickedUp;
-        if (this.leftButtons[4]) this.leftButtons[4].ghost = ro || !isAct || this._rosterPickedUp;
+        const lrGhost = ro || !isAct || this._rosterPickedUp;
+        const lrHighlight = !lrGhost && (this._rosterEditMode === 'color' || this._rosterEditMode === 'level');
+        if (this.leftButtons[3]) { this.leftButtons[3].ghost = lrGhost; this.leftButtons[3].setHighlight?.(lrHighlight); }
+        if (this.leftButtons[4]) { this.leftButtons[4].ghost = lrGhost; this.leftButtons[4].setHighlight?.(lrHighlight); }
         if (this.leftButtons[5]) this.leftButtons[5].ghost = true;
         if (this.rightButtons[1]) this.rightButtons[1].ghost = ro || !isAct || this._rosterPickedUp;
         if (this.rightButtons[2]) this.rightButtons[2].ghost = ro || !isAct || this._rosterPickedUp;
@@ -600,6 +625,18 @@
         for (let i = 1; i <= 4; i++) if (this.leftButtons[i]) this.leftButtons[i].ghost = !canMove;
         if (this.leftButtons[5]) this.leftButtons[5].ghost = isPopupOpen || isEnding;
 
+        const aidsOn = nyx?.visualAids !== false;
+        if (ren?.visualAidMode && (!aidsOn || (nyx?.diagonals === false && ren.visualAidMode.endsWith('_lance')))) {
+          ren.visualAidMode = null;
+        }
+        if (this.rightButtons[2]) {
+          this.rightButtons[2].inert = !aidsOn;
+          this.rightButtons[2].ghost = aidsOn ? !isHuman : false;
+        }
+        if (this.rightButtons[3]) {
+          this.rightButtons[3].inert = !aidsOn;
+          this.rightButtons[3].ghost = aidsOn ? !isHuman : false;
+        }
         if (this.rightButtons[4]) this.rightButtons[4].ghost = !canPlace;
         if (this.rightButtons[5]) this.rightButtons[5].ghost = !canEnd;
       }

@@ -134,22 +134,7 @@
       ctx.restore();
     }
 
-    /**
-     * Renders a complete CheTo centered at (x, y), scaled proportionally to tileRadius.
-     * - Base player-shape & Emblem circle center are filled solid black (100%).
-     * - Base inward steps & Emblem outward steps share the unified CheTo color (step 1 = 100%).
-     * - Symbol shapes fill solid 100% in the unified CheTo color with no border steps.
-     */
-    renderCheto(ctx, x, y, tileRadius, pieceKey, overrideCfg = null) {
-      if (!ctx || tileRadius <= 0) return;
-      const data = global.ChetoData;
-      const geom = global.ChetoGeometryUnion;
-      if (!data || !geom) return;
-
-      const cfg = overrideCfg ? Object.assign({}, data.config, overrideCfg) : data.config;
-      const piece = data.getPiece(pieceKey);
-      if (!piece) return;
-
+    _drawChetoAtOrigin(ctx, tileRadius, piece, cfg, data, geom) {
       const rawShape = cfg.activeBaseShape || 'hexagon';
       const baseShape = data.normalizeShapeKey ? data.normalizeShapeKey(rawShape) : (rawShape === 'octagon' ? 'octogram' : rawShape);
       const baseOrient = cfg.baseOrientation || 'pointy';
@@ -173,9 +158,6 @@
         : geom.buildBasePolygon(baseShape, baseOrient, baseR, 0, 0, cfg.octogramInnerRatio);
       const traceBase = (c) => geom.traceLoops(c, [basePts]);
       const clipExtent = Math.ceil(Math.max(baseR, emblemR) + steps * stepW + 8);
-
-      ctx.save();
-      ctx.translate(x, y);
 
       // 1. Base player-shape solid black fill (100%) + inward colored border steps
       if (!omitBaseShape && basePts.length >= 3) {
@@ -201,7 +183,82 @@
         ctx.fillStyle = symbolHex;
         ctx.fill('nonzero');
       }
+    }
 
+    _getGhostBuffer(sizePx) {
+      if (!this._ghostCanvas && typeof document !== 'undefined') {
+        this._ghostCanvas = document.createElement('canvas');
+        this._ghostCtx = this._ghostCanvas.getContext('2d');
+      }
+      if (!this._ghostCanvas || !this._ghostCtx) return null;
+      if (this._ghostCanvas.width !== sizePx || this._ghostCanvas.height !== sizePx) {
+        this._ghostCanvas.width = sizePx;
+        this._ghostCanvas.height = sizePx;
+      } else {
+        this._ghostCtx.setTransform(1, 0, 0, 1, 0, 0);
+        this._ghostCtx.clearRect(0, 0, sizePx, sizePx);
+      }
+      return { canvas: this._ghostCanvas, ctx: this._ghostCtx };
+    }
+
+    /**
+     * Renders a complete CheTo centered at (x, y), scaled proportionally to tileRadius.
+     * - Base player-shape & Emblem circle center are filled solid black (100%).
+     * - Base inward steps & Emblem outward steps share the unified CheTo color (step 1 = 100%).
+     * - Symbol shapes fill solid 100% in the unified CheTo color with no border steps.
+     * - When ctx.globalAlpha < 1, composites the full CheTo at 100% onto an offscreen buffer
+     *   first so internal parts ghost together cleanly as one unified piece.
+     */
+    renderCheto(ctx, x, y, tileRadius, pieceKey, overrideCfg = null) {
+      if (!ctx || tileRadius <= 0) return;
+      const data = global.ChetoData;
+      const geom = global.ChetoGeometryUnion;
+      if (!data || !geom) return;
+
+      const cfg = overrideCfg ? Object.assign({}, data.config, overrideCfg) : data.config;
+      const piece = data.getPiece(pieceKey);
+      if (!piece) return;
+
+      const alpha = ctx.globalAlpha ?? 1.0;
+      if (alpha <= 0.001) return;
+
+      if (alpha < 0.999) {
+        const rawShape = cfg.activeBaseShape || 'hexagon';
+        const baseShape = data.normalizeShapeKey ? data.normalizeShapeKey(rawShape) : (rawShape === 'octagon' ? 'octogram' : rawShape);
+        const baseRatio = (cfg.baseSizes && cfg.baseSizes[baseShape] !== undefined) ? cfg.baseSizes[baseShape] : 0.84;
+        const emblemRatio = cfg.emblemRadius ?? 0.54;
+        const baseR = Math.max(4, baseRatio * tileRadius);
+        const emblemR = Math.max(3, emblemRatio * tileRadius);
+        const steps = Math.max(1, Math.round(cfg.borderSteps ?? 3));
+        const stepW = Math.max(0.75, (cfg.borderStepThicknessRatio ?? 0.028) * tileRadius);
+        const clipExtent = Math.ceil(Math.max(baseR, emblemR) + steps * stepW + 10);
+
+        const tr = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
+        const txScale = tr ? Math.max(Math.hypot(tr.a, tr.b), Math.hypot(tr.c, tr.d)) : 1;
+        const renderScale = Math.max(1, Math.min(4, txScale || 1));
+        const halfPx = Math.max(4, Math.ceil(clipExtent * renderScale));
+        const buf = this._getGhostBuffer(halfPx * 2);
+
+        if (buf) {
+          const gCtx = buf.ctx;
+          gCtx.save();
+          gCtx.globalAlpha = 1.0;
+          gCtx.setTransform(renderScale, 0, 0, renderScale, halfPx, halfPx);
+          this._drawChetoAtOrigin(gCtx, tileRadius, piece, cfg, data, geom);
+          gCtx.restore();
+
+          const logicalHalf = halfPx / renderScale;
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.drawImage(buf.canvas, -logicalHalf, -logicalHalf, logicalHalf * 2, logicalHalf * 2);
+          ctx.restore();
+          return;
+        }
+      }
+
+      ctx.save();
+      ctx.translate(x, y);
+      this._drawChetoAtOrigin(ctx, tileRadius, piece, cfg, data, geom);
       ctx.restore();
     }
   }

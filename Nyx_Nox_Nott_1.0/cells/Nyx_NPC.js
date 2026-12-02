@@ -23,16 +23,17 @@
     }
 
     /**
-     * Counts line strength along all 6 axes through (q, r) assuming ownerId places there.
+     * Counts line strength along active axes through (q, r) assuming ownerId places there.
      */
-    _evalLineScoreFor(board, rules, q, r, ownerId, winLength = 5) {
+    _evalLineScoreFor(board, rules, q, r, ownerId, winLength = 5, allowDiagonals = true) {
       const targetLen = Math.max(3, Math.min(12, Math.round(Number(winLength) || 5)));
       let total = 0;
       let makesFive = false;
       let fourThreatCount = 0;
       let threeOpenCount = 0;
+      const axes = rules.getActiveAxes ? rules.getActiveAxes(allowDiagonals) : rules.LINE_AXES;
 
-      for (const [dq, dr] of rules.LINE_AXES) {
+      for (const [dq, dr] of axes) {
         let bCount = 0, fCount = 0;
         let bOpen = false, fOpen = false;
 
@@ -75,9 +76,10 @@
     /**
      * Estimates whether placing at (q, r) creates a 2-stone pair vulnerable to opponent flank capture.
      */
-    _countCaptureExposure(board, rules, q, r, playerId) {
+    _countCaptureExposure(board, rules, q, r, playerId, allowDiagonals = true) {
       let exposed = 0;
-      for (const [dq, dr] of rules.ALL_RAYS) {
+      const rays = rules.getActiveRays ? rules.getActiveRays(allowDiagonals) : rules.ALL_RAYS;
+      for (const [dq, dr] of rays) {
         const adj = board.get(`${q + dq},${r + dr}`);
         const back = board.get(`${q - dq},${r - dr}`);
         const farAdj = board.get(`${q + dq * 2},${r + dr * 2}`);
@@ -103,13 +105,14 @@
       if (legalMoves.length === 0) return null;
 
       const winLen = state.winLength || 5;
+      const diagOn = state.diagonals !== false;
       const capTarget = state.effectiveCaptureTarget || state.getEffectiveCaptureTarget();
       const opponents = state.players.filter(p => p.id !== actor.id);
 
       // 1. Immediate win check (winLength+ line OR capture target met)
       for (const mv of legalMoves) {
-        if (rules.findWinningLine(state.board, mv.q, mv.r, actor.id, winLen)) return mv;
-        const caps = rules.findFlankedCaptures(state.board, mv.q, mv.r, actor.id);
+        if (rules.findWinningLine(state.board, mv.q, mv.r, actor.id, winLen, diagOn)) return mv;
+        const caps = rules.findFlankedCaptures(state.board, mv.q, mv.r, actor.id, diagOn);
         if (actor.captures + caps.pairsCount >= capTarget) return mv;
       }
 
@@ -119,12 +122,12 @@
       for (const opp of opponents) {
         const oppMoves = rules.getLegalMoves(state, opp);
         for (const om of oppMoves) {
-          const oppLine = rules.findWinningLine(state.board, om.q, om.r, opp.id, winLen);
+          const oppLine = rules.findWinningLine(state.board, om.q, om.r, opp.id, winLen, diagOn);
           if (oppLine) {
             urgentBlocks.add(om.key);
             oppLine.forEach(k => { if (k !== om.key) threatTiles.add(k); });
           }
-          const oppCaps = rules.findFlankedCaptures(state.board, om.q, om.r, opp.id);
+          const oppCaps = rules.findFlankedCaptures(state.board, om.q, om.r, opp.id, diagOn);
           if (opp.captures + oppCaps.pairsCount >= capTarget) {
             urgentBlocks.add(om.key);
           }
@@ -138,11 +141,11 @@
 
       for (const mv of legalMoves) {
         let score = 0;
-        const ownEval = this._evalLineScoreFor(state.board, rules, mv.q, mv.r, actor.id, winLen);
+        const ownEval = this._evalLineScoreFor(state.board, rules, mv.q, mv.r, actor.id, winLen, diagOn);
         score += ownEval.score;
 
         // Flanking captures (bonus if capturing tokens actually breaks an urgent threat line!)
-        const capInfo = rules.findFlankedCaptures(state.board, mv.q, mv.r, actor.id);
+        const capInfo = rules.findFlankedCaptures(state.board, mv.q, mv.r, actor.id, diagOn);
         if (capInfo.pairsCount > 0) {
           score += capInfo.pairsCount * captureBonus;
           for (const ct of capInfo.capturedTiles) {
@@ -153,15 +156,15 @@
         // Block opponents' lines & urgent winning squares
         if (urgentBlocks.has(mv.key)) score += 120000;
         for (const opp of opponents) {
-          const oppEval = this._evalLineScoreFor(state.board, rules, mv.q, mv.r, opp.id, winLen);
+          const oppEval = this._evalLineScoreFor(state.board, rules, mv.q, mv.r, opp.id, winLen, diagOn);
           const oppNeedFactor = opp.captures + 1 >= capTarget ? 1.35 : 1.0;
           score += oppEval.score * 0.92 * oppNeedFactor;
-          const oppCapsHere = rules.findFlankedCaptures(state.board, mv.q, mv.r, opp.id);
+          const oppCapsHere = rules.findFlankedCaptures(state.board, mv.q, mv.r, opp.id, diagOn);
           if (oppCapsHere.pairsCount > 0) score += oppCapsHere.pairsCount * 1100;
         }
 
         // Penalize walking into an open 2-token flank trap
-        const exposure = this._countCaptureExposure(state.board, rules, mv.q, mv.r, actor.id);
+        const exposure = this._countCaptureExposure(state.board, rules, mv.q, mv.r, actor.id, diagOn);
         score -= exposure * 950;
 
         // Center control preference

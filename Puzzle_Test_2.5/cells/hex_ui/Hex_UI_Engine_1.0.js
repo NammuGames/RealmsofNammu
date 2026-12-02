@@ -30,6 +30,8 @@
 
       // Board Render Delegate (Called inside BoardFrame clipping aperture)
       this.boardRenderDelegate = null;
+      // Optional Unclipped Overlay Render Delegate (Rendered over sidebars/board aperture)
+      this.overlayRenderDelegate = null;
 
       // Studio Overlay Layer (Layer 0.5 - Between Board and Sidebars)
       this.studioOverlay = null;
@@ -328,6 +330,16 @@
             }
             if (this.bottomPod && this.bottomPod.visible) {
               this.bottomPod.render(ctx);
+            }
+          }
+
+          if (typeof this.overlayRenderDelegate === 'function' && (!this.studioOverlay || !this.studioOverlay.visible) && hudAlpha > 0.001) {
+            ctx.save();
+            try {
+              if (hudAlpha < 0.999) ctx.globalAlpha *= hudAlpha;
+              this.overlayRenderDelegate(ctx);
+            } finally {
+              ctx.restore();
             }
           }
         } finally {

@@ -377,7 +377,7 @@
       const p = nyx?.getActivePreset?.();
       presetName = p?.name || 'Classic';
       matchName = matchName || nyx?.matchName || nyx?.config?.pendingMatchName || '';
-      matchConfig = p ? { winLength: p.winLength, captureTarget: p.captureTarget, openingRadius: p.openingRadius, boardRadius: p.boardRadius, presetName } : null;
+      matchConfig = p ? { diagonals: p.diagonals !== false, visualAids: p.visualAids !== false, winLength: p.winLength, captureTarget: p.captureTarget, openingRadius: p.openingRadius, boardRadius: p.boardRadius, presetName } : null;
     } else if (gid === 'polyeris') {
       const st = global.PolyerisState;
       const p = st?.getActivePreset?.();

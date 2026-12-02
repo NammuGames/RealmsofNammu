@@ -24,6 +24,10 @@
     [-1, 2]  // NNW - SSE Diagonal (150 deg)
   ]);
 
+  const PRIMARY_RAYS = Object.freeze(
+    PRIMARY_AXES.flatMap(([dq, dr]) => [[dq, dr], [-dq, -dr]])
+  );
+
   const LINE_AXES = Object.freeze([...PRIMARY_AXES, ...DIAGONAL_AXES]);
 
   const ALL_RAYS = Object.freeze(
@@ -39,8 +43,25 @@
 
   class NyxRulesClass {
     constructor() {
+      this.PRIMARY_AXES = PRIMARY_AXES;
+      this.PRIMARY_RAYS = PRIMARY_RAYS;
+      this.DIAGONAL_AXES = DIAGONAL_AXES;
       this.LINE_AXES = LINE_AXES;
       this.ALL_RAYS = ALL_RAYS;
+    }
+
+    getActiveAxes(allowDiagonals = null) {
+      const diag = (allowDiagonals === null || allowDiagonals === undefined)
+        ? (global.NyxState?.diagonals !== false)
+        : !!allowDiagonals;
+      return diag ? LINE_AXES : PRIMARY_AXES;
+    }
+
+    getActiveRays(allowDiagonals = null) {
+      const diag = (allowDiagonals === null || allowDiagonals === undefined)
+        ? (global.NyxState?.diagonals !== false)
+        : !!allowDiagonals;
+      return diag ? ALL_RAYS : PRIMARY_RAYS;
     }
 
     hexDistance(q, r) {
@@ -83,16 +104,17 @@
     }
 
     /**
-     * Checks all 12 rays from (q, r) for flanking captures of ANY 2 opponent tokens:
-     * [You (placed)] -> [OppA] -> [OppB] -> [You].
+     * Checks active rays (12 when diagonals enabled, 6 orthogonal when disabled) from (q, r)
+     * for flanking captures of ANY 2 opponent tokens: [You (placed)] -> [OppA] -> [OppB] -> [You].
      * @returns {{ pairsCount: number, capturedTiles: Array<Object>, pairRays: Array<Object> }}
      */
-    findFlankedCaptures(board, q, r, playerId) {
+    findFlankedCaptures(board, q, r, playerId, allowDiagonals = null) {
       const capturedTiles = [];
       const seenKeys = new Set();
       const pairRays = [];
+      const rays = this.getActiveRays(allowDiagonals);
 
-      for (const [dq, dr] of ALL_RAYS) {
+      for (const [dq, dr] of rays) {
         const t1 = board.get(`${q + dq},${r + dr}`);
         const t2 = board.get(`${q + dq * 2},${r + dr * 2}`);
         const t3 = board.get(`${q + dq * 3},${r + dr * 3}`);
@@ -121,15 +143,17 @@
     }
 
     /**
-     * Scans all 6 axes (orthogonal + diagonal) from (q, r) for ALL winLength+ contiguous lines owned by playerId.
+     * Scans active axes (orthogonal + diagonal when enabled, orthogonal only otherwise) from (q, r)
+     * for ALL winLength+ contiguous lines owned by playerId.
      * Returns array of winning tile-key arrays (empty if none).
      */
-    findAllWinningLines(board, q, r, playerId, winLength = 5) {
+    findAllWinningLines(board, q, r, playerId, winLength = 5, allowDiagonals = null) {
       const targetLen = Math.max(3, Math.min(12, Math.round(Number(winLength) || 5)));
       const scanSteps = Math.max(6, targetLen + 2);
       const lines = [];
+      const axes = this.getActiveAxes(allowDiagonals);
 
-      for (const [dq, dr] of LINE_AXES) {
+      for (const [dq, dr] of axes) {
         const backward = [];
         for (let step = 1; step <= scanSteps; step++) {
           const t = board.get(`${q - dq * step},${r - dr * step}`);
@@ -153,11 +177,11 @@
     }
 
     /**
-     * Scans all 6 axes (orthogonal + diagonal) from (q, r) for winLength+ contiguous tokens owned by playerId.
+     * Scans active axes from (q, r) for winLength+ contiguous tokens owned by playerId.
      * Returns longest array of winning tile keys (length >= winLength) or null.
      */
-    findWinningLine(board, q, r, playerId, winLength = 5) {
-      const lines = this.findAllWinningLines(board, q, r, playerId, winLength);
+    findWinningLine(board, q, r, playerId, winLength = 5, allowDiagonals = null) {
+      const lines = this.findAllWinningLines(board, q, r, playerId, winLength, allowDiagonals);
       if (lines.length === 0) return null;
       let bestLine = lines[0];
       for (let i = 1; i < lines.length; i++) {
@@ -189,7 +213,8 @@
       tile.color = player.color;
       player.movesPlayed++;
 
-      const capResult = this.findFlankedCaptures(state.board, q, r, player.id);
+      const allowDiag = state.diagonals !== false;
+      const capResult = this.findFlankedCaptures(state.board, q, r, player.id, allowDiag);
       const capturedInfo = capResult.capturedTiles.map(ct => ({
         q: ct.q, r: ct.r, key: ct.key, owner: ct.owner, color: ct.color,
         seedPhase: ct.seedPhase, seedTilt: ct.seedTilt
@@ -202,7 +227,7 @@
       player.captures += capResult.pairsCount;
 
       const winLen = state.winLength || 5;
-      const winLines = this.findAllWinningLines(state.board, q, r, player.id, winLen);
+      const winLines = this.findAllWinningLines(state.board, q, r, player.id, winLen, allowDiag);
       const winLine = winLines[0] || null;
       const capTarget = state.effectiveCaptureTarget || state.getEffectiveCaptureTarget();
 

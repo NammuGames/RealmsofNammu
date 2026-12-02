@@ -146,7 +146,7 @@
     const nameW = 530, tagW = 230, gap = 54, total = nameW + gap + tagW;
     const leftX = -total * 0.5 + nameW * 0.5, rightX = total * 0.5 - tagW * 0.5;
     const leftCol = item.leftBorderColor || (col === '#ff3333' ? '#ff3333' : '#953ffd');
-    const rightCol = item.isRightSubDoubleOrange ? '#ff9214' : (col === '#ff3333' ? '#ff3333' : (item.isLockedPurple ? '#953ffd' : '#3d6eff'));
+    const rightCol = item.rightBorderColor || (item.isRightSubDoubleOrange ? '#ff9214' : (col === '#ff3333' ? '#ff3333' : (item.isLockedPurple ? '#953ffd' : '#3d6eff')));
 
     const leftClickable = !item.isReadOnly && typeof item.onLeftSubClick === 'function';
     const leftPod = new HexNode({

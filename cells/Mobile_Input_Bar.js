@@ -92,8 +92,22 @@
       this._timers = [];
     }
 
+    _isMobileDevice() {
+      if (typeof window === 'undefined') return false;
+      const rva = global.ResponsiveViewportAdapter;
+      const cssW = rva?.cssWidth || global.innerWidth || 999;
+      const cssH = rva?.cssHeight || global.innerHeight || 999;
+      return !!(
+        rva?.viewportClass === 'compact-landscape' ||
+        rva?.viewportClass === 'portrait-locked' ||
+        global.matchMedia?.('(pointer: coarse)')?.matches ||
+        Math.min(cssW, cssH) <= 560
+      );
+    }
+
     _detectKeyboardOpen() {
       if (!this._active || typeof window === 'undefined') return false;
+      if (this._isMobileDevice()) return true;
       const vkH = global.navigator?.virtualKeyboard?.boundingRect?.height || 0;
       if (vkH > 40) return true;
       const vv = global.visualViewport;

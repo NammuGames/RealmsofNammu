@@ -15,22 +15,23 @@
     bard: 2,
     knight: 3,
     lance: 4,
-    rook: 4,
-    witch: 5,
-    mage: 5,
-    queen: 6,
-    king: 7
+    rook: 5,
+    witch: 6,
+    mage: 7,
+    queen: 8,
+    king: 9
   };
 
   const RECRUIT_COSTS = {
-    pawn: 2,
-    bard: 4,
-    knight: 6,
-    lance: 8,
-    rook: 8,
-    witch: 10,
-    mage: 10,
-    queen: 12
+    pawn: 3,
+    bard: 6,
+    knight: 9,
+    lance: 12,
+    rook: 15,
+    witch: 18,
+    mage: 21,
+    queen: 24,
+    king: 27
   };
 
   const FAIRY_PIECES = ['bard', 'witch', 'mage'];
@@ -44,7 +45,7 @@
     { key: 'arch',  label: 'Arch-Orange',  hex: '#ff9214' }
   ];
 
-  const PLAYER_SHAPES = ['triangle', 'square', 'pentagon', 'hexagon', 'octagon', 'circle'];
+  const PLAYER_SHAPES = ['triangle', 'square', 'pentagon', 'hexagon', 'octogram', 'circle'];
 
   // Starting 6-5-4-3 outer zone layout (depth 1 inner -> depth 4 outer, left-to-right col)
   const STARTING_ZONE_LAYOUT = [
@@ -120,7 +121,7 @@
       { active: false, name: 'Player 2', colorKey: 'phase', shapeKey: 'square',   orientation: 'flat',   isNpc: false, npcLevel: 3 },
       { active: false, name: 'Player 3', colorKey: 'burn',  shapeKey: 'pentagon', orientation: 'pointy', isNpc: false, npcLevel: 3 },
       { active: true,  name: 'Player 4', colorKey: 'weave', shapeKey: 'hexagon',  orientation: 'pointy', isNpc: true,  npcLevel: 3 },
-      { active: false, name: 'Player 5', colorKey: 'lock',  shapeKey: 'octagon',  orientation: 'pointy', isNpc: false, npcLevel: 3 },
+      { active: false, name: 'Player 5', colorKey: 'lock',  shapeKey: 'octogram', orientation: 'pointy', isNpc: false, npcLevel: 3 },
       { active: false, name: 'Player 6', colorKey: 'arch',  shapeKey: 'circle',   orientation: 'pointy', isNpc: false, npcLevel: 3 }
     ];
     return defaults.map((d, idx) => Object.assign({ slotIdx: idx }, d));
@@ -168,6 +169,8 @@
       this.pendingEmergencyRescue = null;// { ownerSlot, canAfford: boolean }
 
       this.lastMove = null;              // { fromKey, toKey, ownerSlot }
+      this.pastMovePaths = [];           // [{ ownerSlot, colorHex, tiles: string[], seq }]
+      this._pastMoveSeq = 0;
       this.gameStarted = false;
       this.gameOver = false;
       this.winnerSlot = null;
@@ -271,6 +274,12 @@
       return this.roster.filter(r => r.active);
     }
 
+    normalizeShapeKey(shapeKey) {
+      if (global.ChetoData?.normalizeShapeKey) return global.ChetoData.normalizeShapeKey(shapeKey);
+      if (shapeKey === 'octagon') return 'octogram';
+      return PLAYER_SHAPES.includes(shapeKey) ? shapeKey : 'triangle';
+    }
+
     getDuplicateActiveColors() {
       const counts = new Map();
       const dupes = new Set();
@@ -287,6 +296,28 @@
       return this.getDuplicateActiveColors().size > 0;
     }
 
+    getDuplicateActiveShapes() {
+      const counts = new Map();
+      const dupes = new Set();
+      for (const r of this.roster) {
+        if (!r.active) continue;
+        // Pointy-top and flat-top share the same base shapeKey and count as a collision
+        const key = this.normalizeShapeKey(r.shapeKey);
+        const c = (counts.get(key) || 0) + 1;
+        counts.set(key, c);
+        if (c > 1) dupes.add(key);
+      }
+      return dupes;
+    }
+
+    hasDuplicateActiveShapes() {
+      return this.getDuplicateActiveShapes().size > 0;
+    }
+
+    hasRosterConflicts() {
+      return this.hasDuplicateActiveColors() || this.hasDuplicateActiveShapes();
+    }
+
     clearToMenu() {
       this.board.clear();
       this.players = [];
@@ -296,6 +327,8 @@
       this.zoneOwners = Array.from({ length: 6 }, () => ({ state: 'neutral', ownerSlot: null }));
       this.enPassantTarget = null;
       this.lastMove = null;
+      this.pastMovePaths = [];
+      this._pastMoveSeq = 0;
       this.gameStarted = false;
       this.gameOver = false;
       this.winnerSlot = null;
@@ -343,12 +376,13 @@
       return !c || (!c.piece && !c.bard);
     }
 
-    makeCheto(type, ownerSlot) {
+    makeCheto(type, ownerSlot, hasMoved = false) {
       return {
         id: this._nextPieceId++,
         type,
         owner: ownerSlot,
-        tombStone: false
+        tombStone: false,
+        hasMoved: !!hasMoved
       };
     }
 
@@ -388,6 +422,8 @@
       this.pendingRecruit = null;
       this.pendingEmergencyRescue = null;
       this.lastMove = null;
+      this.pastMovePaths = [];
+      this._pastMoveSeq = 0;
       this.gameStarted = true;
       this.gameOver = false;
       this.winnerSlot = null;
@@ -410,7 +446,7 @@
           customName: cname,
           homeZone: z,
           colorKey: slot.colorKey,
-          shapeKey: slot.shapeKey || 'triangle',
+          shapeKey: this.normalizeShapeKey(slot.shapeKey || 'triangle'),
           orientation: slot.orientation || 'pointy',
           isNpc: !!slot.isNpc,
           npcLevel: slot.npcLevel || 3,
@@ -443,6 +479,27 @@
       return true;
     }
 
+    clearPastMovePathForOwner(ownerSlot) {
+      if (!Array.isArray(this.pastMovePaths)) { this.pastMovePaths = []; return; }
+      this.pastMovePaths = this.pastMovePaths.filter(e => e && e.ownerSlot !== ownerSlot);
+    }
+
+    recordPastMovePath(ownerSlot, colorHex, tiles, hasStepJoint = false) {
+      if (!Array.isArray(this.pastMovePaths)) this.pastMovePaths = [];
+      this.clearPastMovePathForOwner(ownerSlot);
+      if (!Array.isArray(tiles) || tiles.length === 0) return null;
+      this._pastMoveSeq = (this._pastMoveSeq || 0) + 1;
+      const entry = {
+        ownerSlot,
+        colorHex: colorHex || '#ffffff',
+        tiles: tiles.slice(),
+        hasStepJoint: !!hasStepJoint,
+        seq: this._pastMoveSeq
+      };
+      this.pastMovePaths.push(entry);
+      return entry;
+    }
+
     exportMatchSnapshot() {
       const cp = (v) => (v ? JSON.parse(JSON.stringify(v)) : null);
       return {
@@ -451,6 +508,7 @@
         turnOrder: this.turnOrder.slice(), turnCursor: this.turnCursor, turnNumber: this.turnNumber,
         zoneOwners: cp(this.zoneOwners), board: Array.from(this.board.entries()),
         enPassantTarget: cp(this.enPassantTarget), lastMove: cp(this.lastMove),
+        pastMovePaths: cp(this.pastMovePaths || []), _pastMoveSeq: this._pastMoveSeq || 0,
         pendingStep: cp(this.pendingStep), pendingPromotion: cp(this.pendingPromotion),
         pendingRecruit: cp(this.pendingRecruit), pendingEmergencyRescue: cp(this.pendingEmergencyRescue),
         gameStarted: !!this.gameStarted, gameOver: !!this.gameOver,
@@ -464,10 +522,12 @@
       const cp = (v, fb = null) => (v ? JSON.parse(JSON.stringify(v)) : fb);
       if (snap.activePresetId) this.applyPreset(snap.activePresetId);
       if (snap.settings) this.settings = Object.assign({}, this.settings, snap.settings);
-      if (Array.isArray(snap.roster) && snap.roster.length === 6) this.roster = cp(snap.roster);
+      if (Array.isArray(snap.roster) && snap.roster.length === 6) {
+        this.roster = cp(snap.roster).map(r => Object.assign({}, r, { shapeKey: this.normalizeShapeKey(r.shapeKey) }));
+      }
       this._nextPieceId = snap._nextPieceId || 1;
       this.matchName = snap.matchName || '';
-      this.players = cp(snap.players, []);
+      this.players = cp(snap.players, []).map(p => Object.assign({}, p, { shapeKey: this.normalizeShapeKey(p.shapeKey) }));
       this.turnOrder = Array.isArray(snap.turnOrder) ? snap.turnOrder.slice() : [];
       this.turnCursor = snap.turnCursor || 0;
       this.turnNumber = snap.turnNumber || 1;
@@ -475,6 +535,8 @@
       this.board = new Map(Array.isArray(snap.board) ? cp(snap.board, []) : []);
       this.enPassantTarget = cp(snap.enPassantTarget);
       this.lastMove = cp(snap.lastMove);
+      this.pastMovePaths = Array.isArray(snap.pastMovePaths) ? cp(snap.pastMovePaths, []) : [];
+      this._pastMoveSeq = Number(snap._pastMoveSeq) || this.pastMovePaths.reduce((m, e) => Math.max(m, e?.seq || 0), 0);
       this.pendingStep = cp(snap.pendingStep);
       this.pendingPromotion = cp(snap.pendingPromotion);
       this.pendingRecruit = cp(snap.pendingRecruit);

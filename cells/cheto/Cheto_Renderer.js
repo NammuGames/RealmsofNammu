@@ -150,7 +150,8 @@
       const piece = data.getPiece(pieceKey);
       if (!piece) return;
 
-      const baseShape = cfg.activeBaseShape || 'hexagon';
+      const rawShape = cfg.activeBaseShape || 'hexagon';
+      const baseShape = data.normalizeShapeKey ? data.normalizeShapeKey(rawShape) : (rawShape === 'octagon' ? 'octogram' : rawShape);
       const baseOrient = cfg.baseOrientation || 'pointy';
       const baseRatio = (cfg.baseSizes && cfg.baseSizes[baseShape] !== undefined)
         ? cfg.baseSizes[baseShape]
@@ -163,8 +164,13 @@
       const stepW = Math.max(0.75, (cfg.borderStepThicknessRatio ?? 0.028) * tileRadius);
       const stepDec = cfg.borderStepDecrement ?? 0.30;
 
-      const chetoHex = data.getColorHex(cfg.chetoColor);
-      const basePts = geom.buildBasePolygon(baseShape, baseOrient, baseR, 0, 0);
+      const isTombstoned = !!(cfg.tombstoned || cfg.tombStone);
+      const omitBaseShape = !!cfg.omitBaseShape;
+      const symbolHex = cfg.symbolColor ? data.getColorHex(cfg.symbolColor) : data.getColorHex(cfg.chetoColor);
+      const frameHex = isTombstoned ? '#b8d1f4' : symbolHex;
+      const basePts = omitBaseShape
+        ? []
+        : geom.buildBasePolygon(baseShape, baseOrient, baseR, 0, 0, cfg.octogramInnerRatio);
       const traceBase = (c) => geom.traceLoops(c, [basePts]);
       const clipExtent = Math.ceil(Math.max(baseR, emblemR) + steps * stepW + 8);
 
@@ -172,11 +178,11 @@
       ctx.translate(x, y);
 
       // 1. Base player-shape solid black fill (100%) + inward colored border steps
-      if (basePts.length >= 3) {
+      if (!omitBaseShape && basePts.length >= 3) {
         traceBase(ctx);
         ctx.fillStyle = '#000000';
         ctx.fill();
-        this._renderInwardSteps(ctx, traceBase, chetoHex, steps, stepW, stepDec);
+        this._renderInwardSteps(ctx, traceBase, frameHex, steps, stepW, stepDec);
       }
 
       // 2. Emblem circle solid black fill (100%, cleanly masks any base border inside circle)
@@ -186,13 +192,13 @@
       ctx.fill();
 
       // 3. Emblem circle outward colored border steps (step 1 = 100%)
-      this._renderOutwardCircleSteps(ctx, emblemR, chetoHex, steps, stepW, stepDec, clipExtent);
+      this._renderOutwardCircleSteps(ctx, emblemR, frameHex, steps, stepW, stepDec, clipExtent);
 
-      // 4. Internal symbol shapes filled solid 100% (unified color, zero borders / union overhead)
+      // 4. Internal symbol shapes filled solid 100% (retains owner color even when tombstoned)
       const rawPolys = geom.buildPiecePolygons(piece, 0, 0, emblemR, !!cfg.bardMode);
       if (rawPolys.length > 0) {
         geom.traceLoops(ctx, rawPolys);
-        ctx.fillStyle = chetoHex;
+        ctx.fillStyle = symbolHex;
         ctx.fill('nonzero');
       }
 

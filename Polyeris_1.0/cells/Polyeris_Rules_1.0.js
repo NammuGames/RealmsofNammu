@@ -101,44 +101,61 @@
       const moves = [];
       const type = moving.type;
       const isTwoStepType = (type === 'pawn' || type === 'bard');
+      const hasPairedBard = (moveMode === 'pair' && !!(cell.bard && !cell.bard.tombStone));
+      const canEnPassant = isTwoStepType || hasPairedBard;
 
-      const tryPushTarget = (tq, tr, allowCapture = true, allowJoin = true) => {
+      const tryPushTarget = (tq, tr, allowCapture = true, allowJoin = true, extra = null) => {
         const toKey = math.keyOf(tq, tr);
         if (!state.tiles.has(toKey)) return 'offboard';
 
+        const skipIfCovered = !!(extra?.covered && extra.covered.has(toKey));
         const target = state.getCell(toKey);
         const occupied = !!(target && target.piece);
+        const step2Flag = !!(extra?.isStep2 || isStep2);
+        const baseExtra = extra ? {
+          step1Key: extra.step1Key || null,
+          altStep1Key: extra.altStep1Key || null,
+          skipKeys: extra.skipKeys || null,
+          pathTiles: extra.pathTiles || null,
+          isKnightLeap: !!extra.isKnightLeap
+        } : { step1Key: null, altStep1Key: null, skipKeys: null, pathTiles: null, isKnightLeap: false };
 
         if (!occupied) {
-          // Check En Passant capture on empty skipped tile (Pawn/Bard only)
+          // En Passant capture onto skipped joint tile (Pawn, Bard, or any paired CheTo+Bard)
           const ep = state.enPassantTarget;
+          const epHit = !!(ep && (Array.isArray(ep.skipKeys) ? ep.skipKeys.includes(toKey) : ep.skipKey === toKey));
           if (
             allowCapture &&
-            isTwoStepType &&
+            canEnPassant &&
             state.settings.enPassant &&
             ep &&
             ep.ownerSlot !== ownerSlot &&
-            ep.skipKey === toKey
+            epHit
           ) {
             const epCell = state.getCell(ep.targetKey);
-            if (epCell?.piece && !epCell.piece.tombStone && epCell.piece.owner === ep.ownerSlot && epCell.piece.type !== 'king') {
-              moves.push({
-                fromKey, toKey, moveMode, ownerSlot,
-                pieceId: moving.id, pieceType: type,
-                isCapture: true, isEnPassant: true, epCaptureKey: ep.targetKey,
-                isJoin: false, isStep2, endsTurn: true
-              });
+            const epPairedBard = !!(epCell?.bard && !epCell.bard.tombStone);
+            if (epCell?.piece && !epCell.piece.tombStone && epCell.piece.owner === ep.ownerSlot && (epPairedBard || epCell.piece.type !== 'king')) {
+              if (!skipIfCovered) {
+                moves.push(Object.assign({
+                  fromKey, toKey, moveMode, ownerSlot,
+                  pieceId: moving.id, pieceType: type,
+                  isCapture: true, isEnPassant: true, epCaptureKey: ep.targetKey,
+                  isJoin: false, isStep2: step2Flag, endsTurn: true
+                }, baseExtra));
+              }
               return 'empty';
             }
           }
 
-          moves.push({
-            fromKey, toKey, moveMode, ownerSlot,
-            pieceId: moving.id, pieceType: type,
-            isCapture: false, isEnPassant: false, epCaptureKey: null,
-            isJoin: false, isStep2,
-            endsTurn: !isTwoStepType || isStep2
-          });
+          if (!skipIfCovered) {
+            moves.push(Object.assign({
+              fromKey, toKey, moveMode, ownerSlot,
+              pieceId: moving.id, pieceType: type,
+              isCapture: false, isEnPassant: false, epCaptureKey: null,
+              isJoin: false, isStep2: step2Flag,
+              endsTurn: true
+            }, baseExtra));
+          }
           return 'empty';
         }
 
@@ -147,25 +164,25 @@
 
         // Occupied by Friendly -> check valid Bard join; blocks sliding past regardless
         if (target.piece.owner === ownerSlot) {
-          if (allowJoin && this._canJoinFriendly(moving, moveMode, target, state)) {
-            moves.push({
+          if (!skipIfCovered && allowJoin && this._canJoinFriendly(moving, moveMode, target, state)) {
+            moves.push(Object.assign({
               fromKey, toKey, moveMode, ownerSlot,
               pieceId: moving.id, pieceType: type,
               isCapture: false, isEnPassant: false, epCaptureKey: null,
-              isJoin: true, isStep2, endsTurn: true
-            });
+              isJoin: true, isStep2: step2Flag, endsTurn: true
+            }, baseExtra));
           }
           return 'blocked';
         }
 
         // Occupied by Enemy -> Kings cannot be captured; all others can be captured
-        if (allowCapture && target.piece.type !== 'king') {
-          moves.push({
+        if (!skipIfCovered && allowCapture && target.piece.type !== 'king') {
+          moves.push(Object.assign({
             fromKey, toKey, moveMode, ownerSlot,
             pieceId: moving.id, pieceType: type,
             isCapture: true, isEnPassant: false, epCaptureKey: null,
-            isJoin: false, isStep2, endsTurn: true
-          });
+            isJoin: false, isStep2: step2Flag, endsTurn: true
+          }, baseExtra));
         }
         return 'blocked';
       };
@@ -175,9 +192,13 @@
           const [dq, dr] = rays[i];
           let cq = fromTile.q + dq;
           let cr = fromTile.r + dr;
+          const trail = [fromKey];
           while (true) {
-            const res = tryPushTarget(cq, cr, true, true);
+            const toK = math.keyOf(cq, cr);
+            const nextTrail = trail.concat(toK);
+            const res = tryPushTarget(cq, cr, true, true, { pathTiles: nextTrail });
             if (res !== 'empty') break;
+            trail.push(toK);
             cq += dq;
             cr += dr;
           }
@@ -191,24 +212,115 @@
       };
 
       const addKnightLeaps = () => {
-        for (let i = 0; i < math.KNIGHT_LEAPS.length; i++) {
-          const [dq, dr] = math.KNIGHT_LEAPS[i];
-          tryPushTarget(fromTile.q + dq, fromTile.r + dr, true, true);
+        const leapDefs = math.KNIGHT_LEAP_PATHS || [];
+        for (let i = 0; i < leapDefs.length; i++) {
+          const lp = leapDefs[i];
+          const [a0, a1] = lp.straight;
+          const p1 = math.keyOf(fromTile.q + a0, fromTile.r + a1);
+          const p2 = math.keyOf(fromTile.q + 2 * a0, fromTile.r + 2 * a1);
+          const p3 = math.keyOf(fromTile.q + lp.dq, fromTile.r + lp.dr);
+          tryPushTarget(fromTile.q + lp.dq, fromTile.r + lp.dr, true, true, {
+            isKnightLeap: true,
+            pathTiles: [fromKey, p1, p2, p3]
+          });
+        }
+      };
+
+      const addForwardTwoStepMoves = (coveredSet = null) => {
+        // Single-move 1-step & 2-step forward options (2-step records skipped step-1 joint for En Passant)
+        const [dL, dR] = math.getZoneForwardDirs(player.homeZone);
+        const s1Lq = fromTile.q + dL[0], s1Lr = fromTile.r + dL[1];
+        const s1Rq = fromTile.q + dR[0], s1Rr = fromTile.r + dR[1];
+        const keyL = math.keyOf(s1Lq, s1Lr);
+        const keyR = math.keyOf(s1Rq, s1Rr);
+
+        const resL = tryPushTarget(s1Lq, s1Lr, true, true, { isStep2: false, pathTiles: [fromKey, keyL], covered: coveredSet });
+        const resR = tryPushTarget(s1Rq, s1Rr, true, true, { isStep2: false, pathTiles: [fromKey, keyR], covered: coveredSet });
+
+        const s1LEmpty = (resL === 'empty');
+        const s1REmpty = (resR === 'empty');
+
+        if (!isStep2) {
+          if (s1LEmpty) {
+            const qLL = s1Lq + dL[0], rLL = s1Lr + dL[1];
+            const keyLL = math.keyOf(qLL, rLL);
+            tryPushTarget(qLL, rLL, true, true, {
+              isStep2: true, step1Key: keyL, skipKeys: [keyL],
+              pathTiles: [fromKey, keyL, keyLL], covered: coveredSet
+            });
+          }
+          if (s1REmpty) {
+            const qRR = s1Rq + dR[0], rRR = s1Rr + dR[1];
+            const keyRR = math.keyOf(qRR, rRR);
+            tryPushTarget(qRR, rRR, true, true, {
+              isStep2: true, step1Key: keyR, skipKeys: [keyR],
+              pathTiles: [fromKey, keyR, keyRR], covered: coveredSet
+            });
+          }
+          if (s1LEmpty || s1REmpty) {
+            const qC = fromTile.q + dL[0] + dR[0];
+            const rC = fromTile.r + dL[1] + dR[1];
+            const keyC = math.keyOf(qC, rC);
+            const canToggleJoint = (s1LEmpty && s1REmpty);
+            const defaultJoint = s1LEmpty ? keyL : keyR;
+            const pathTiles = [fromKey, defaultJoint, keyC];
+            tryPushTarget(qC, rC, true, true, {
+              isStep2: true,
+              step1Key: defaultJoint,
+              altStep1Key: canToggleJoint ? keyR : null,
+              skipKeys: [defaultJoint],
+              pathTiles,
+              covered: coveredSet
+            });
+          }
         }
       };
 
       if (type === 'pawn' || type === 'bard') {
-        const fwdDirs = math.getZoneForwardDirs(player.homeZone);
-        for (let i = 0; i < fwdDirs.length; i++) {
-          const [dq, dr] = fwdDirs[i];
-          tryPushTarget(fromTile.q + dq, fromTile.r + dr, true, true);
-        }
+        addForwardTwoStepMoves(null);
       } else if (type === 'knight') {
         addKnightLeaps();
       } else if (type === 'lance') {
         addSlidingRays(getAllowedDiagRays());
       } else if (type === 'rook') {
         addSlidingRays(math.ADJ_DIRS);
+        // Castling (always active; unmoved Rook + unmoved King in home zone, not in Check, destinations vacant)
+        if (!isStep2 && !moving.hasMoved) {
+          const cfgs = math.getCastlingConfigs?.(player.homeZone) || [];
+          for (let ci = 0; ci < cfgs.length; ci++) {
+            const cfg = cfgs[ci];
+            if (fromKey !== cfg.rookFromKey) continue;
+            if (state.getCell(cfg.rookToKey)?.piece || state.getCell(cfg.kingToKey)?.piece) continue;
+            const kCell = state.getCell(cfg.kingFromKey);
+            if (!kCell?.piece || kCell.piece.tombStone || kCell.piece.owner !== ownerSlot || kCell.piece.type !== 'king' || kCell.piece.hasMoved) {
+              continue;
+            }
+            if (this.isKingInCheck?.(ownerSlot, state)) break;
+            moves.push({
+              fromKey,
+              toKey: cfg.rookToKey,
+              moveMode,
+              ownerSlot,
+              pieceId: moving.id,
+              pieceType: 'rook',
+              isCapture: false,
+              isEnPassant: false,
+              epCaptureKey: null,
+              isJoin: false,
+              isStep2: false,
+              isCastling: true,
+              castleSide: cfg.side,
+              kingFromKey: cfg.kingFromKey,
+              kingToKey: cfg.kingToKey,
+              step1Key: null,
+              altStep1Key: null,
+              skipKeys: null,
+              pathTiles: [fromKey, cfg.rookToKey],
+              isKnightLeap: false,
+              endsTurn: true
+            });
+          }
+        }
       } else if (type === 'witch') {
         addKnightLeaps();
         addSlidingRays(getAllowedDiagRays());
@@ -221,15 +333,76 @@
       } else if (type === 'king') {
         for (let i = 0; i < math.ADJ_DIRS.length; i++) {
           const [dq, dr] = math.ADJ_DIRS[i];
-          tryPushTarget(fromTile.q + dq, fromTile.r + dr, true, true);
+          const toK = math.keyOf(fromTile.q + dq, fromTile.r + dr);
+          tryPushTarget(fromTile.q + dq, fromTile.r + dr, true, true, { pathTiles: [fromKey, toK] });
         }
         for (let i = 0; i < math.DIAG_DIRS.length; i++) {
           const [dq, dr] = math.DIAG_DIRS[i];
-          tryPushTarget(fromTile.q + dq, fromTile.r + dr, true, true);
+          const toK = math.keyOf(fromTile.q + dq, fromTile.r + dr);
+          tryPushTarget(fromTile.q + dq, fromTile.r + dr, true, true, { pathTiles: [fromKey, toK] });
         }
       }
 
+      // Paired CheTo moving together ('pair'): primary CheTo is favored; paired Bard fills any uncovered gaps
+      if (hasPairedBard && !isTwoStepType) {
+        const covered = new Set(moves.map(m => m.toKey));
+        addForwardTwoStepMoves(covered);
+      }
+
       return moves;
+    }
+
+    /**
+     * Returns the ordered tile-key path from `move.fromKey` to `move.toKey`
+     * (including 4-tile Knight paths [P0, P1, P2, P3], step-by-step rays, or 2-step Pawn/Bard trails).
+     */
+    getMovePathTiles(move, state = this._state()) {
+      if (!move) return [];
+      if (Array.isArray(move.pathTiles) && move.pathTiles.length >= 1) return move.pathTiles.slice();
+      const { fromKey, toKey } = move;
+      if (!fromKey) return toKey ? [toKey] : [];
+      if (!toKey || fromKey === toKey) return [fromKey];
+
+      const math = this._math();
+      if (!math) return [fromKey, toKey];
+      const f = math.parseKey(fromKey);
+      const t = math.parseKey(toKey);
+      const dq = t.q - f.q;
+      const dr = t.r - f.r;
+
+      // Knight 3-straight + 1-hook path (4 tiles total)
+      const leap = math.findKnightLeapPath?.(dq, dr);
+      if (leap && (move.isKnightLeap || move.pieceType === 'knight' || move.pieceType === 'witch' || move.pieceType === 'mage')) {
+        const [a0, a1] = leap.straight;
+        return [
+          fromKey,
+          math.keyOf(f.q + a0, f.r + a1),
+          math.keyOf(f.q + 2 * a0, f.r + 2 * a1),
+          toKey
+        ];
+      }
+
+      // Explicit 2-step Pawn/Bard joint path (must check before collinear DIAG_DIRS ray)
+      if (move.step1Key && (move.isStep2 || move.pieceType === 'pawn' || move.pieceType === 'bard')) {
+        return [fromKey, move.step1Key, toKey];
+      }
+
+      // Collinear ADJ or DIAG ray
+      const allDirs = math.ADJ_DIRS.concat(math.DIAG_DIRS);
+      for (let i = 0; i < allDirs.length; i++) {
+        const [sq, sr] = allDirs[i];
+        let steps = 0;
+        if (sq !== 0 && dq % sq === 0) steps = dq / sq;
+        else if (sr !== 0 && dr % sr === 0) steps = dr / sr;
+        if (steps > 0 && sq * steps === dq && sr * steps === dr) {
+          const out = [fromKey];
+          for (let s = 1; s <= steps; s++) out.push(math.keyOf(f.q + sq * s, f.r + sr * s));
+          return out;
+        }
+      }
+
+      if (move.step1Key) return [fromKey, move.step1Key, toKey];
+      return [fromKey, toKey];
     }
 
     /**
@@ -268,13 +441,16 @@
       if (move.isEnPassant && move.epCaptureKey) {
         const epCell = state.getCell(move.epCaptureKey);
         if (epCell?.piece) {
-          capturedPieces.push(epCell.piece);
-          capturedPoints += state.getPieceValue(epCell.piece.type);
-          if (epCell.bard) {
+          if (epCell.bard && !epCell.bard.tombStone) {
+            // Paired enemy: En Passant captures only the Bard (leaving partner intact on tile)
             capturedPieces.push(epCell.bard);
             capturedPoints += state.getPieceValue(epCell.bard.type);
+            epCell.bard = null;
+          } else {
+            capturedPieces.push(epCell.piece);
+            capturedPoints += state.getPieceValue(epCell.piece.type);
+            state.board.delete(move.epCaptureKey);
           }
-          state.board.delete(move.epCaptureKey);
         }
       } else if (move.isCapture) {
         const tgt = state.getCell(move.toKey);
@@ -302,6 +478,19 @@
         }
       } else {
         state.board.set(move.toKey, { piece: movingPiece, bard: movingBard || null });
+      }
+      if (movingPiece) movingPiece.hasMoved = true;
+      if (movingBard) movingBard.hasMoved = true;
+
+      // Castling simultaneous King diagonal move (carrying any paired Bard on the King)
+      if (move.isCastling && move.kingFromKey && move.kingToKey) {
+        const kCell = state.getCell(move.kingFromKey);
+        if (kCell?.piece) {
+          kCell.piece.hasMoved = true;
+          if (kCell.bard) kCell.bard.hasMoved = true;
+          state.board.set(move.kingToKey, { piece: kCell.piece, bard: kCell.bard || null });
+          state.board.delete(move.kingFromKey);
+        }
       }
 
       return {

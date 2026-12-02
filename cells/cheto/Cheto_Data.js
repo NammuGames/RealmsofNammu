@@ -25,11 +25,16 @@
     { key: 'square',   label: 'Square',   short: 'sqr', sides: 4 },
     { key: 'pentagon', label: 'Pentagon', short: 'pen', sides: 5 },
     { key: 'hexagon',  label: 'Hexagon',  short: 'hex', sides: 6 },
-    { key: 'octagon',  label: 'Octagon',  short: 'oct', sides: 8 },
+    { key: 'octogram', label: 'Octogram', short: 'oct', sides: 8 },
     { key: 'circle',   label: 'Circle',   short: 'cir', sides: 0 }
   ];
 
   const BASE_BY_KEY = Object.fromEntries(CHETO_BASE_SHAPES.map(b => [b.key, b]));
+
+  function normalizeShapeKey(shapeKey) {
+    if (shapeKey === 'octagon') return 'octogram';
+    return BASE_BY_KEY[shapeKey] ? shapeKey : 'hexagon';
+  }
 
   const SHAPE_TYPE_SHORT = {
     triangle: 'tri',
@@ -187,9 +192,10 @@
           square:   0.84,
           pentagon: 0.84,
           hexagon:  0.84,
-          octagon:  0.82,
+          octogram: 0.9,
           circle:   0.8
         },
+        octogramInnerRatio: 0.45,
         emblemRadius: 0.54,
         chetoColor: 'shift',
         borderSteps: 3,
@@ -210,8 +216,12 @@
       return (COLOR_BY_KEY[colorKey] || COLOR_BY_KEY.phase).short;
     }
 
+    normalizeShapeKey(shapeKey) {
+      return normalizeShapeKey(shapeKey);
+    }
+
     getBaseMeta(shapeKey) {
-      return BASE_BY_KEY[shapeKey] || BASE_BY_KEY.hexagon;
+      return BASE_BY_KEY[normalizeShapeKey(shapeKey)] || BASE_BY_KEY.hexagon;
     }
 
     getPiece(pieceKey) {
@@ -237,12 +247,25 @@
 
     setActiveBaseSize(sizeRatio) {
       const val = Math.max(0.25, Math.min(1.40, Number(sizeRatio) || 0.80));
-      this.config.baseSizes[this.config.activeBaseShape] = roundN(val, 3);
-      return this.config.baseSizes[this.config.activeBaseShape];
+      const key = normalizeShapeKey(this.config.activeBaseShape);
+      this.config.activeBaseShape = key;
+      this.config.baseSizes[key] = roundN(val, 3);
+      return this.config.baseSizes[key];
     }
 
     getActiveBaseSize() {
-      return this.config.baseSizes[this.config.activeBaseShape] ?? 0.84;
+      const key = normalizeShapeKey(this.config.activeBaseShape);
+      return this.config.baseSizes[key] ?? 0.84;
+    }
+
+    setOctogramInnerRatio(ratio) {
+      const val = Math.max(0.25, Math.min(0.88, Number(ratio) || 0.45));
+      this.config.octogramInnerRatio = roundN(val, 3);
+      return this.config.octogramInnerRatio;
+    }
+
+    getOctogramInnerRatio() {
+      return this.config.octogramInnerRatio ?? 0.45;
     }
 
     toggleBardMode() {
@@ -338,7 +361,8 @@
         b: {
           s: this.getBaseMeta(cfg.activeBaseShape).short,
           o: cfg.baseOrientation === 'pointy' ? 'P' : 'F',
-          sz
+          sz,
+          oir: roundN(cfg.octogramInnerRatio ?? 0.45, 3)
         },
         e: { r: roundN(cfg.emblemRadius, 3) },
         c: this.getColorShort(cfg.chetoColor),

@@ -15,7 +15,9 @@
     'cells/Polyeris_State.js',
     'cells/Polyeris_Rules_1.0.js',
     'cells/Polyeris_Rules_1.1.js',
+    'cells/Polyeris_Turn_FX.js',
     'cells/Polyeris_Renderer.js',
+    'cells/Polyeris_Recruit_Canvas.js',
     'cells/Polyeris_Menu_And_HUD.js',
     'cells/Polyeris_Menu_Pods.js',
     'cells/Polyeris_Menu_Pages.js',
@@ -112,6 +114,8 @@
 
     unmount() {
       global.PolyerisNPC?.cancel?.();
+      global.PolyerisTurnFX?.resetAll?.();
+      global.PolyerisRecruitCanvas?.close?.({ promotionHandled: true });
       global.PolyerisMenuAndHUD?.unmount?.();
       global.PolyerisRenderer?.unmount?.();
     }

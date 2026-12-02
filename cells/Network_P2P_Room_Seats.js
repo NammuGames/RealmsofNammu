@@ -22,13 +22,11 @@
   const NYX_COLORS = ['blue', 'red', 'yellow', 'purple', 'orange', 'green'];
   const POLY_COLORS = ['shift', 'burn', 'weave', 'phase', 'lock', 'arch'];
   const cleanSeatName = (val) => String(val || '').trim().slice(0, 12);
-  const POLY_SHAPES = [
-    { shapeKey: 'triangle', orientation: 'pointy' }, { shapeKey: 'triangle', orientation: 'flat' },
-    { shapeKey: 'square', orientation: 'pointy' }, { shapeKey: 'square', orientation: 'flat' },
-    { shapeKey: 'pentagon', orientation: 'pointy' }, { shapeKey: 'pentagon', orientation: 'flat' },
-    { shapeKey: 'hexagon', orientation: 'pointy' }, { shapeKey: 'hexagon', orientation: 'flat' },
-    { shapeKey: 'octagon', orientation: 'pointy' }, { shapeKey: 'octagon', orientation: 'flat' },
-    { shapeKey: 'circle', orientation: 'pointy' }
+  const normPolyShape = (k) => (k === 'octagon' ? 'octogram' : (k || 'triangle'));
+  const DEFAULT_SLOT_SHAPES = [
+    { shapeKey: 'triangle', orientation: 'pointy' }, { shapeKey: 'square',   orientation: 'flat'   },
+    { shapeKey: 'pentagon', orientation: 'pointy' }, { shapeKey: 'hexagon',  orientation: 'pointy' },
+    { shapeKey: 'octogram', orientation: 'pointy' }, { shapeKey: 'circle',   orientation: 'pointy' }
   ];
 
   proto._allocateGuestNumber = function(peerId) {
@@ -95,13 +93,13 @@
 
   proto._makeGhostSeat = function(gid, slotIdx, baseSlot = null) {
     const defColor = gid === 'nyx_nox_nott' ? NYX_COLORS[slotIdx % 6] : POLY_COLORS[slotIdx % 6];
-    const defShape = POLY_SHAPES[slotIdx % POLY_SHAPES.length];
+    const defShape = DEFAULT_SLOT_SHAPES[slotIdx % 6];
     return {
       seatIndex: slotIdx, zoneIndex: slotIdx, active: false, playerNum: null,
       name: gid === 'polyeris' ? `Zone ${slotIdx + 1}` : `Player ${slotIdx + 1}`,
       customName: '', deviceName: 'Empty', ownerPeerId: null, isHost: false, guestNum: 0,
       colorKey: baseSlot?.colorKey || defColor,
-      shapeKey: baseSlot?.shapeKey || defShape.shapeKey,
+      shapeKey: normPolyShape(baseSlot?.shapeKey || defShape.shapeKey),
       orientation: baseSlot?.orientation || defShape.orientation,
       isNpc: false, npcLevel: 0
     };
@@ -110,7 +108,7 @@
   proto._makeSeatDefaults = function(gid, slotIdx, ownerPeerId, deviceName, isHost, pref = null, prev = null) {
     const src = prev || pref || {};
     const defColor = gid === 'nyx_nox_nott' ? NYX_COLORS[slotIdx % 6] : POLY_COLORS[slotIdx % 6];
-    const defShape = POLY_SHAPES[slotIdx % POLY_SHAPES.length];
+    const defShape = DEFAULT_SLOT_SHAPES[slotIdx % 6];
     const npcLevel = src.npcLevel !== undefined ? src.npcLevel : (src.isNpc ? 3 : 0);
     const guestNum = isHost ? 0 : (prev?.guestNum || this._allocateGuestNumber(ownerPeerId) || 1);
     return {
@@ -119,7 +117,7 @@
       deviceName: deviceName || (isHost ? 'Host' : `Guest ${guestNum}`),
       ownerPeerId: ownerPeerId || null, isHost: !!isHost, guestNum,
       colorKey: src.colorKey || src.color || defColor,
-      shapeKey: src.shapeKey || defShape.shapeKey,
+      shapeKey: normPolyShape(src.shapeKey || defShape.shapeKey),
       orientation: src.orientation || defShape.orientation,
       isNpc: !!src.isNpc && npcLevel > 0,
       npcLevel: src.isNpc ? Math.max(1, Math.min(6, npcLevel || 3)) : 0
@@ -439,7 +437,7 @@
     if (!seat) return;
     if (updates.customName !== undefined) seat.customName = cleanSeatName(updates.customName);
     if (updates.colorKey !== undefined && gid !== 'puzzle') seat.colorKey = updates.colorKey;
-    if (updates.shapeKey !== undefined && gid === 'polyeris') seat.shapeKey = updates.shapeKey;
+    if (updates.shapeKey !== undefined && gid === 'polyeris') seat.shapeKey = normPolyShape(updates.shapeKey);
     if (updates.orientation !== undefined && gid === 'polyeris') seat.orientation = updates.orientation;
     if (updates.npcLevel !== undefined && gid !== 'puzzle') {
       const lvl = Math.max(0, Math.min(6, Number(updates.npcLevel) || 0));
@@ -489,6 +487,19 @@
       if (!s || s.active === false) continue;
       if (seen.has(s.colorKey)) return true;
       seen.add(s.colorKey);
+    }
+    return false;
+  };
+
+  proto.hasDuplicateRoomShapes = function(gidOverride = null) {
+    const gid = gidOverride || this.roomGameId || this.getActiveGameId();
+    if (gid !== 'polyeris') return false;
+    const seen = new Set();
+    for (const s of (this.roomSeats || [])) {
+      if (!s || s.active === false) continue;
+      const key = normPolyShape(s.shapeKey);
+      if (seen.has(key)) return true;
+      seen.add(key);
     }
     return false;
   };

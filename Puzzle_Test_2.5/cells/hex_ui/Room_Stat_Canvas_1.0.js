@@ -248,7 +248,8 @@
       const cnt = this.getActiveSeatCount();
       const minP = (gid === 'puzzle') ? 1 : 2;
       if (cnt > 6 || cnt < minP) return true;
-      return !!global.NetworkP2PManager?.hasDuplicateRoomColors?.(gid);
+      const net = global.NetworkP2PManager;
+      return !!(net?.hasDuplicateRoomColors?.(gid) || net?.hasDuplicateRoomShapes?.(gid));
     }
 
     syncSidebars(deck) {
@@ -330,6 +331,11 @@
       if (net.hasDuplicateRoomColors?.(gid)) {
         global.AudioSynth?.playCancel?.();
         this._toast('⚠️ Duplicate player colors!');
+        return;
+      }
+      if (net.hasDuplicateRoomShapes?.(gid)) {
+        global.AudioSynth?.playCancel?.();
+        this._toast('⚠️ Duplicate player shapes!');
         return;
       }
       this._syncOrderedSeatsToHostGame?.(gid);

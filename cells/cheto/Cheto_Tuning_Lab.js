@@ -36,6 +36,63 @@
       this._buildPieceSelector();
       this._renderSelectedPieceControls();
       this._bindCopyButton();
+      this._initBardRulesControls();
+      this._bindTabArrowControls(pane);
+    }
+
+    _bindTabArrowControls(pane) {
+      if (!pane) return;
+      pane.addEventListener('pointerdown', (e) => {
+        const ctrl = e.target?.closest?.('input, button, select, textarea');
+        if (ctrl && typeof ctrl.focus === 'function') {
+          ctrl.focus({ preventScroll: true });
+        }
+      });
+
+      pane.addEventListener('keydown', (e) => {
+        const key = e.key;
+        const isArrow = (key === 'ArrowLeft' || key === 'ArrowRight' || key === 'ArrowUp' || key === 'ArrowDown');
+        if (!isArrow) return;
+
+        const tgt = e.target;
+        if (!tgt) return;
+
+        // Always keep window-level game hotkeys from hijacking arrow keys in this tab
+        e.stopPropagation();
+
+        if (tgt.tagName === 'TEXTAREA' || tgt.tagName === 'INPUT') {
+          // Native <input type="range"> steps by `step` (1 or 0.01); textarea moves caret
+          return;
+        }
+
+        if (tgt.tagName === 'BUTTON') {
+          const delta = (key === 'ArrowRight' || key === 'ArrowUp') ? 1 : -1;
+          const grid = tgt.closest('#cheto-color-grid, #cheto-piece-selector');
+          if (grid) {
+            const btns = Array.from(grid.querySelectorAll('button'));
+            const idx = btns.indexOf(tgt);
+            if (idx >= 0 && btns.length > 0) {
+              e.preventDefault();
+              const nextBtn = btns[(idx + delta + btns.length) % btns.length];
+              nextBtn.click();
+              nextBtn.focus({ preventScroll: true });
+            }
+            return;
+          }
+          if (tgt.id === 'btn-cheto-base-prev' || tgt.id === 'btn-cheto-base-next') {
+            e.preventDefault();
+            const targetBtn = document.getElementById(delta > 0 ? 'btn-cheto-base-next' : 'btn-cheto-base-prev');
+            targetBtn?.click();
+            tgt.focus({ preventScroll: true });
+            return;
+          }
+          if (tgt.id === 'btn-cheto-base-orient') {
+            e.preventDefault();
+            tgt.click();
+            tgt.focus({ preventScroll: true });
+          }
+        }
+      });
     }
 
     _clickSfx() {
@@ -88,6 +145,9 @@
       const btnOrient = document.getElementById('btn-cheto-base-orient');
       const sliderSize = document.getElementById('slider-cheto-base-size');
       const valSize = document.getElementById('val-cheto-base-size');
+      const rowOcto = document.getElementById('row-cheto-octogram-inner');
+      const sliderOcto = document.getElementById('slider-cheto-octogram-inner');
+      const valOcto = document.getElementById('val-cheto-octogram-inner');
 
       const syncBaseUI = () => {
         const meta = data.getBaseMeta(data.config.activeBaseShape);
@@ -100,6 +160,10 @@
         const sz = data.getActiveBaseSize();
         if (sliderSize) sliderSize.value = sz;
         if (valSize) valSize.textContent = `${Math.round(sz * 100)}%`;
+        if (rowOcto) rowOcto.style.display = meta.key === 'octogram' ? '' : 'none';
+        const oir = data.getOctogramInnerRatio ? data.getOctogramInnerRatio() : (data.config.octogramInnerRatio ?? 0.45);
+        if (sliderOcto) sliderOcto.value = oir;
+        if (valOcto) valOcto.textContent = `${Math.round(oir * 100)}%`;
       };
 
       if (btnPrev) btnPrev.addEventListener('click', () => {
@@ -123,6 +187,13 @@
       if (sliderSize) sliderSize.addEventListener('input', () => {
         const v = data.setActiveBaseSize(parseFloat(sliderSize.value));
         if (valSize) valSize.textContent = `${Math.round(v * 100)}%`;
+      });
+
+      if (sliderOcto) sliderOcto.addEventListener('input', () => {
+        const v = data.setOctogramInnerRatio
+          ? data.setOctogramInnerRatio(parseFloat(sliderOcto.value))
+          : parseFloat(sliderOcto.value);
+        if (valOcto) valOcto.textContent = `${Math.round(v * 100)}%`;
       });
 
       syncBaseUI();
@@ -335,7 +406,7 @@
 
         // Slant (triangles only: shifts peak left/right, 3x range)
         if (shape.type === 'triangle') {
-          addSlider('slant', 'Peak Slant', -3.00, 3.00, 0.05, fmtDec);
+          addSlider('slant', 'Peak Slant', -3.00, 3.00, 0.01, fmtDec);
         }
 
         regChk.addEventListener('change', () => {
@@ -391,6 +462,118 @@
         });
         this._clickSfx();
       });
+    }
+
+    _initBardRulesControls() {
+      const host = document.getElementById('bard-rules-tuning-container');
+      if (!host) return;
+      host.innerHTML = '';
+
+      const defaultCfg = {
+        descriptionText: 'Bards can share a space with friendly pieces.\n\nPaired pieces can choose to move together, or split up.\n\nPieces cannot Promote while Paired.',
+        frameX: 0, frameY: 90, frameW: 768, frameH: 510, frameApex: 144,
+        textX: 0, textY: 3, textW: 880, textSize: 45, lineHeight: 54,
+        titleY: -276, emblemSpacing: 651, emblemSize: 108
+      };
+      if (global.COSMOS_STATE) {
+        global.COSMOS_STATE.bardRulesConfig = Object.assign({}, defaultCfg, global.COSMOS_STATE.bardRulesConfig || {});
+      }
+      const getCfg = () => global.PolyerisRecruitCanvas?.bardRulesConfig || global.COSMOS_STATE?.bardRulesConfig || defaultCfg;
+      const applyPatch = (patch) => {
+        if (global.COSMOS_STATE?.bardRulesConfig) Object.assign(global.COSMOS_STATE.bardRulesConfig, patch);
+        if (global.PolyerisRecruitCanvas?.setBardRulesConfig) global.PolyerisRecruitCanvas.setBardRulesConfig(patch);
+      };
+
+      const btnPrev = document.createElement('button');
+      btnPrev.type = 'button';
+      btnPrev.className = 'btn-action-secondary';
+      btnPrev.style.cssText = 'margin-top:6px; width:100%; justify-content:center;';
+      const syncPreviewBtn = () => {
+        const open = !!(global.PolyerisRecruitCanvas?.isOpen?.() && global.PolyerisRecruitCanvas.getStage?.() === 'bard_rules');
+        btnPrev.textContent = open ? '✕ Close Bard Rules Preview' : '🎵 Open Bard Rules Preview';
+        btnPrev.classList.toggle('active', open);
+      };
+      syncPreviewBtn();
+      btnPrev.addEventListener('click', async () => {
+        if (!global.PolyerisRecruitCanvas && global.HubGameLoader?.loadScriptSequence) {
+          await global.HubGameLoader.loadScriptSequence(['Polyeris_1.0/cells/Polyeris_Recruit_Canvas.js']);
+          if (global.PolyerisRecruitCanvas && global.COSMOS_STATE?.bardRulesConfig) {
+            global.PolyerisRecruitCanvas.setBardRulesConfig(global.COSMOS_STATE.bardRulesConfig);
+          }
+          global.PolyerisRecruitCanvas?.onStateChange?.(syncPreviewBtn);
+        }
+        global.PolyerisRecruitCanvas?.toggleBardRulesPreview?.();
+        syncPreviewBtn();
+        this._clickSfx();
+      });
+      global.PolyerisRecruitCanvas?.onStateChange?.(syncPreviewBtn);
+      host.appendChild(btnPrev);
+
+      // Description Text editor
+      const txtWrap = document.createElement('div');
+      txtWrap.style.marginTop = '8px';
+      const txtLbl = document.createElement('label');
+      txtLbl.style.cssText = 'display:block; font-size:11px; color:#94a3b8; margin-bottom:3px;';
+      txtLbl.textContent = 'Description Text';
+      const ta = document.createElement('textarea');
+      ta.rows = 5;
+      ta.spellcheck = false;
+      ta.style.cssText = 'width:100%; padding:6px 8px; border-radius:6px; border:1px solid rgba(56,189,248,0.35); background:rgba(15,23,42,0.85); color:#f8fafc; font-size:11px; box-sizing:border-box; resize:vertical; font-family:inherit;';
+      ta.value = getCfg().descriptionText || '';
+      ta.addEventListener('input', () => applyPatch({ descriptionText: ta.value }));
+      txtWrap.appendChild(txtLbl);
+      txtWrap.appendChild(ta);
+      host.appendChild(txtWrap);
+
+      const addSlider = (label, key, min, max, step = 1) => {
+        const row = document.createElement('div');
+        row.className = 'slider-row';
+        row.style.marginTop = '6px';
+        const hdr = document.createElement('div');
+        hdr.className = 'slider-header';
+        const l = document.createElement('span'); l.className = 'slider-label'; l.textContent = label;
+        const v = document.createElement('span'); v.className = 'slider-val'; v.textContent = `${getCfg()[key]}px`;
+        hdr.appendChild(l); hdr.appendChild(v);
+        const inp = document.createElement('input');
+        inp.type = 'range'; inp.min = String(min); inp.max = String(max); inp.step = String(step);
+        inp.value = String(getCfg()[key]);
+        inp.addEventListener('input', () => {
+          const num = Number(inp.value);
+          v.textContent = `${num}px`;
+          applyPatch({ [key]: num });
+        });
+        row.appendChild(hdr); row.appendChild(inp);
+        host.appendChild(row);
+      };
+
+      addSlider('Title + Emblems Y',       'titleY',        -360,   0, 1);
+      addSlider('Flanking Emblem Spacing', 'emblemSpacing',  320, 920, 1);
+      addSlider('Flanking Emblem Size',    'emblemSize',      20, 160, 1);
+      addSlider('Frame Width',             'frameW',         300, 920, 1);
+      addSlider('Frame Height',            'frameH',         160, 600, 1);
+      addSlider('Frame Apex',              'frameApex',       20, 200, 1);
+      addSlider('Frame Offset X',          'frameX',        -200, 200, 1);
+      addSlider('Frame Offset Y',          'frameY',        -150, 260, 1);
+      addSlider('Inner Text Width',        'textW',          240, 900, 1);
+      addSlider('Inner Text Size',         'textSize',        16,  64, 1);
+      addSlider('Inner Line Height',       'lineHeight',      22,  84, 1);
+      addSlider('Inner Text X',            'textX',         -160, 160, 1);
+      addSlider('Inner Text Y',            'textY',         -160, 160, 1);
+
+      const btnCopy = document.createElement('button');
+      btnCopy.type = 'button';
+      btnCopy.className = 'btn-action-secondary';
+      btnCopy.style.cssText = 'margin-top:10px; width:100%; justify-content:center;';
+      btnCopy.textContent = '📋 Copy Bard Rules JSON';
+      btnCopy.addEventListener('click', () => {
+        this._copyText(JSON.stringify(getCfg(), null, 2), () => {
+          const orig = btnCopy.textContent;
+          btnCopy.textContent = '✓ Copied Bard Rules!';
+          setTimeout(() => { btnCopy.textContent = orig; }, 1400);
+        });
+        this._clickSfx();
+      });
+      host.appendChild(btnCopy);
     }
   }
 

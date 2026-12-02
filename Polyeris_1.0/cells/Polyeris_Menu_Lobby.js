@@ -26,8 +26,8 @@
     { shapeKey: 'pentagon', orientation: 'flat'   },
     { shapeKey: 'hexagon',  orientation: 'pointy' },
     { shapeKey: 'hexagon',  orientation: 'flat'   },
-    { shapeKey: 'octagon',  orientation: 'pointy' },
-    { shapeKey: 'octagon',  orientation: 'flat'   },
+    { shapeKey: 'octogram', orientation: 'pointy' },
+    { shapeKey: 'octogram', orientation: 'flat'   },
     { shapeKey: 'circle',   orientation: 'pointy' }
   ];
 
@@ -147,7 +147,7 @@
     const savedRoomCount = isInSavedRoom
       ? (net.getRoomSeats?.().filter(s => s?.active !== false).length || activeCount)
       : (armedSave?.rosterMeta?.roomSeats?.filter?.(s => s?.active !== false)?.length || activeCount);
-    const hasDupes = !ro && st.hasDuplicateActiveColors();
+    const hasDupes = !ro && (st.hasRosterConflicts ? st.hasRosterConflicts() : st.hasDuplicateActiveColors());
     const pendingName = String(st.config?.pendingMatchName || (isHosting ? net.matchName : '') || '').trim();
     const topLeftTitle = armed ? (armed.matchName || armed.name) : (pendingName || 'Select Match');
     const topRightTag = armed ? (global.MemoryCardManager?.getMatchTagLabel?.(armed) || `${armed.matchType || 'Draft'} ${armed.tagNumber || '001'}`) : 'Create';
@@ -395,16 +395,18 @@
       ? (Array.isArray(armedSave.roster) && armedSave.roster.length === 6 ? armedSave.roster : armedSave.snapshot?.roster)
       : null;
     const roster = savedRoster || st.roster;
-    const dupes = ro ? new Set() : st.getDuplicateActiveColors();
+    const dupeColors = ro ? new Set() : st.getDuplicateActiveColors();
+    const dupeShapes = ro ? new Set() : (st.getDuplicateActiveShapes ? st.getDuplicateActiveShapes() : new Set());
     const sel = Math.max(0, Math.min(5, this._rosterSelectedIdx || 0));
     this._rosterSelectedIdx = sel;
 
     let activeOrdinal = 0;
     const items = roster.map((slot, idx) => {
       const colHex = st.getColorHex(slot.colorKey);
+      const normShape = st.normalizeShapeKey ? st.normalizeShapeKey(slot.shapeKey) : (slot.shapeKey === 'octagon' ? 'octogram' : slot.shapeKey);
       const isSelected = (idx === sel);
       const isPicked = !ro && isSelected && this._rosterPickedUp;
-      const isDupe = !ro && slot.active && dupes.has(slot.colorKey);
+      const isDupe = !ro && slot.active && (dupeColors.has(slot.colorKey) || dupeShapes.has(normShape));
       const zShort = math?.ZONE_LABELS?.[idx] || `Zone ${idx + 1}`;
       const levelLabel = !slot.active ? 'Empty' : (slot.isNpc ? `Level ${slot.npcLevel}` : 'Human');
       if (slot.active) activeOrdinal++;
@@ -544,7 +546,8 @@
         const cur = cols.findIndex(c => c.key === slot.colorKey);
         slot.colorKey = cols[(cur + step + cols.length) % cols.length].key;
       } else if (mode === 'shape') {
-        const cur = SHAPE_ORIENT_CYCLE.findIndex(s => s.shapeKey === slot.shapeKey && (s.shapeKey === 'circle' || s.orientation === slot.orientation));
+        const curKey = st.normalizeShapeKey ? st.normalizeShapeKey(slot.shapeKey) : (slot.shapeKey === 'octagon' ? 'octogram' : slot.shapeKey);
+        const cur = SHAPE_ORIENT_CYCLE.findIndex(s => s.shapeKey === curKey && (s.shapeKey === 'circle' || s.orientation === slot.orientation));
         const nextEntry = SHAPE_ORIENT_CYCLE[((cur >= 0 ? cur : 0) + step + SHAPE_ORIENT_CYCLE.length) % SHAPE_ORIENT_CYCLE.length];
         slot.shapeKey = nextEntry.shapeKey;
         slot.orientation = nextEntry.orientation;

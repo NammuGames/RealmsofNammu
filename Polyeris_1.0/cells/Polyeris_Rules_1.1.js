@@ -124,6 +124,242 @@
     return false;
   };
 
+  /**
+   * Returns `{ isKnight, pathTiles }` if `cheto` at `fromKey` threatens or defends `targetKey`,
+   * or `null` otherwise. Used by Target Mode & Check-locked inspection.
+   */
+  Proto._getChetoAttackPathToTile = function(fromKey, cheto, attackerHomeZone, targetKey, state = this._state()) {
+    const math = this._math();
+    const fromTile = state.tiles.get(fromKey);
+    const tgtTile = state.tiles.get(targetKey);
+    if (!fromTile || !tgtTile || !cheto || cheto.tombStone || fromKey === targetKey) return null;
+
+    const type = cheto.type;
+    const dqTot = tgtTile.q - fromTile.q;
+    const drTot = tgtTile.r - fromTile.r;
+
+    if (type === 'pawn' || type === 'bard') {
+      const [dL, dR] = math.getZoneForwardDirs(attackerHomeZone);
+      const qL = fromTile.q + dL[0], rL = fromTile.r + dL[1];
+      const qR = fromTile.q + dR[0], rR = fromTile.r + dR[1];
+      const keyL = math.keyOf(qL, rL);
+      const keyR = math.keyOf(qR, rR);
+      if (keyL === targetKey || keyR === targetKey) {
+        return { isKnight: false, pathTiles: [fromKey, targetKey] };
+      }
+      const s1LEmpty = state.tiles.has(keyL) && !state.getCell(keyL)?.piece;
+      const s1REmpty = state.tiles.has(keyR) && !state.getCell(keyR)?.piece;
+      if (s1LEmpty && math.keyOf(qL + dL[0], rL + dL[1]) === targetKey) {
+        return { isKnight: false, pathTiles: [fromKey, keyL, targetKey] };
+      }
+      if (s1REmpty && math.keyOf(qR + dR[0], rR + dR[1]) === targetKey) {
+        return { isKnight: false, pathTiles: [fromKey, keyR, targetKey] };
+      }
+      if ((s1LEmpty || s1REmpty) && math.keyOf(fromTile.q + dL[0] + dR[0], fromTile.r + dL[1] + dR[1]) === targetKey) {
+        const pathTiles = (s1LEmpty && s1REmpty)
+          ? [fromKey, keyL, keyR, targetKey]
+          : [fromKey, s1LEmpty ? keyL : keyR, targetKey];
+        return { isKnight: false, pathTiles };
+      }
+      return null;
+    }
+
+    const checkKnightPath = () => {
+      const lp = math.findKnightLeapPath?.(dqTot, drTot);
+      if (!lp) return null;
+      return {
+        isKnight: true,
+        pathTiles: [fromKey, targetKey]
+      };
+    };
+
+    const checkRayPath = (rays) => {
+      for (let i = 0; i < rays.length; i++) {
+        const [dq, dr] = rays[i];
+        let cq = fromTile.q + dq;
+        let cr = fromTile.r + dr;
+        const trail = [fromKey];
+        while (true) {
+          const k = math.keyOf(cq, cr);
+          if (!state.tiles.has(k)) break;
+          trail.push(k);
+          if (k === targetKey) return { isKnight: false, pathTiles: trail };
+          if (state.getCell(k)?.piece) break;
+          cq += dq;
+          cr += dr;
+        }
+      }
+      return null;
+    };
+
+    const diagRays = () => {
+      if (state.settings.forwardLongDiagonals) return math.DIAG_DIRS;
+      const [fwd, back] = math.getZoneForwardBackDiags(attackerHomeZone);
+      return math.DIAG_DIRS.filter(d => !dirMatches(d, fwd) && !dirMatches(d, back));
+    };
+
+    if (type === 'knight') return checkKnightPath();
+    if (type === 'rook')   return checkRayPath(math.ADJ_DIRS);
+    if (type === 'lance')  return checkRayPath(diagRays());
+    if (type === 'witch')  return checkKnightPath() || checkRayPath(diagRays());
+    if (type === 'mage')   return checkKnightPath() || checkRayPath(math.ADJ_DIRS);
+    if (type === 'queen')  return checkRayPath(math.ADJ_DIRS) || checkRayPath(diagRays());
+    if (type === 'king') {
+      for (let i = 0; i < math.ADJ_DIRS.length; i++) {
+        if (math.ADJ_DIRS[i][0] === dqTot && math.ADJ_DIRS[i][1] === drTot) {
+          return { isKnight: false, pathTiles: [fromKey, targetKey] };
+        }
+      }
+      for (let i = 0; i < math.DIAG_DIRS.length; i++) {
+        if (math.DIAG_DIRS[i][0] === dqTot && math.DIAG_DIRS[i][1] === drTot) {
+          return { isKnight: false, pathTiles: [fromKey, targetKey] };
+        }
+      }
+    }
+    return null;
+  };
+
+  /**
+   * Computes all tiles threatened or defended by `ownerSlot` (for Button 2 Threat Map):
+   *   - `empty`: Set<tileKey>
+   *   - `friendly`: Set<tileKey> (occupied by ownerSlot's own active CheTos)
+   *   - `enemy`: Map<tileKey, enemyOwnerSlot> (occupied by opposing active CheTos)
+   */
+  Proto.getPlayerThreatMap = function(ownerSlot, state = this._state()) {
+    const empty = new Set();
+    const friendly = new Set();
+    const enemy = new Map();
+    const math = this._math();
+    const player = state?.getPlayer?.(ownerSlot);
+    if (!math || !player || player.eliminated) return { empty, friendly, enemy };
+
+    const recordTile = (k) => {
+      if (!state.tiles.has(k)) return 'offboard';
+      const cell = state.getCell(k);
+      if (!cell || !cell.piece) {
+        empty.add(k);
+        return 'empty';
+      }
+      if (cell.piece.tombStone) return 'blocked'; // Tombstones block rays but are not active targets
+      if (cell.piece.owner === ownerSlot) friendly.add(k);
+      else enemy.set(k, cell.piece.owner);
+      return 'blocked';
+    };
+
+    const diagRays = () => {
+      if (state.settings.forwardLongDiagonals) return math.DIAG_DIRS;
+      const [fwd, back] = math.getZoneForwardBackDiags(player.homeZone);
+      return math.DIAG_DIRS.filter(d => !dirMatches(d, fwd) && !dirMatches(d, back));
+    };
+
+    const traceCheto = (fromTile, type) => {
+      if (type === 'pawn' || type === 'bard') {
+        const [dL, dR] = math.getZoneForwardDirs(player.homeZone);
+        const qL = fromTile.q + dL[0], rL = fromTile.r + dL[1];
+        const qR = fromTile.q + dR[0], rR = fromTile.r + dR[1];
+        const r1L = recordTile(math.keyOf(qL, rL));
+        const r1R = recordTile(math.keyOf(qR, rR));
+        if (r1L === 'empty') {
+          recordTile(math.keyOf(qL + dL[0], rL + dL[1]));
+          recordTile(math.keyOf(qL + dR[0], rL + dR[1]));
+        }
+        if (r1R === 'empty') {
+          recordTile(math.keyOf(qR + dL[0], rR + dL[1]));
+          recordTile(math.keyOf(qR + dR[0], rR + dR[1]));
+        }
+        return;
+      }
+      const addKnights = () => {
+        for (let i = 0; i < math.KNIGHT_LEAPS.length; i++) {
+          recordTile(math.keyOf(fromTile.q + math.KNIGHT_LEAPS[i][0], fromTile.r + math.KNIGHT_LEAPS[i][1]));
+        }
+      };
+      const addRays = (rays) => {
+        for (let i = 0; i < rays.length; i++) {
+          const [dq, dr] = rays[i];
+          let cq = fromTile.q + dq, cr = fromTile.r + dr;
+          while (recordTile(math.keyOf(cq, cr)) === 'empty') {
+            cq += dq; cr += dr;
+          }
+        }
+      };
+      if (type === 'knight') addKnights();
+      else if (type === 'rook') addRays(math.ADJ_DIRS);
+      else if (type === 'lance') addRays(diagRays());
+      else if (type === 'witch') { addKnights(); addRays(diagRays()); }
+      else if (type === 'mage') { addKnights(); addRays(math.ADJ_DIRS); }
+      else if (type === 'queen') { addRays(math.ADJ_DIRS); addRays(diagRays()); }
+      else if (type === 'king') {
+        for (let i = 0; i < math.ADJ_DIRS.length; i++) {
+          recordTile(math.keyOf(fromTile.q + math.ADJ_DIRS[i][0], fromTile.r + math.ADJ_DIRS[i][1]));
+        }
+        for (let i = 0; i < math.DIAG_DIRS.length; i++) {
+          recordTile(math.keyOf(fromTile.q + math.DIAG_DIRS[i][0], fromTile.r + math.DIAG_DIRS[i][1]));
+        }
+      }
+    };
+
+    for (const [k, cell] of state.board.entries()) {
+      if (!cell || !cell.piece || cell.piece.tombStone || cell.piece.owner !== ownerSlot) continue;
+      const fromTile = state.tiles.get(k);
+      if (!fromTile) continue;
+      traceCheto(fromTile, cell.piece.type);
+      if (cell.bard && !cell.bard.tombStone) traceCheto(fromTile, cell.bard.type);
+    }
+
+    return { empty, friendly, enemy };
+  };
+
+  /**
+   * Returns all active CheTos threatening or defending `targetKey`, ordered by `state.turnOrder`,
+   * with full path tiles and `isKnight` flag for Target Mode / Check Lock rendering.
+   */
+  Proto.getTargetThreatsForTile = function(targetKey, state = this._state()) {
+    const out = [];
+    if (!state || !targetKey || !state.tiles.has(targetKey)) return out;
+    const order = state.turnOrder || [];
+
+    for (let oi = 0; oi < order.length; oi++) {
+      const slotIdx = order[oi];
+      const player = state.getPlayer(slotIdx);
+      if (!player || player.eliminated) continue;
+      const colorHex = state.getColorHex(player.colorKey);
+
+      for (const [k, cell] of state.board.entries()) {
+        if (!cell || !cell.piece || cell.piece.tombStone || cell.piece.owner !== slotIdx) continue;
+        if (k === targetKey) continue;
+
+        const pHit = this._getChetoAttackPathToTile(k, cell.piece, player.homeZone, targetKey, state);
+        if (pHit) {
+          out.push({
+            ownerSlot: slotIdx,
+            colorHex,
+            fromKey: k,
+            pieceType: cell.piece.type,
+            isKnight: pHit.isKnight,
+            pathTiles: pHit.pathTiles,
+            turnOrderIdx: oi
+          });
+        }
+        if (cell.bard && !cell.bard.tombStone) {
+          const bHit = this._getChetoAttackPathToTile(k, cell.bard, player.homeZone, targetKey, state);
+          if (bHit && (!pHit || pHit.isKnight !== bHit.isKnight)) {
+            out.push({
+              ownerSlot: slotIdx,
+              colorHex,
+              fromKey: k,
+              pieceType: cell.bard.type,
+              isKnight: bHit.isKnight,
+              pathTiles: bHit.pathTiles,
+              turnOrderIdx: oi
+            });
+          }
+        }
+      }
+    }
+    return out;
+  };
+
   // ========================================================================
   // 2. KING MIGRATION & TOMB STONE REACTIVATION
   // ========================================================================
@@ -179,38 +415,16 @@
       const sim = this.cloneSimState(state);
       this.applyMoveToBoard(m, sim);
       if (m.pieceType === 'king') this.applyKingMigration(m.ownerSlot, m.toKey, sim);
-
-      const safeNow = !this.isKingInCheck(m.ownerSlot, sim);
-
-      if (m.endsTurn) {
-        if (safeNow) legal.push(m);
-      } else {
-        // Step 1 of Pawn/Bard: legal if stopping after Step 1 is safe OR a Step-2 move resolves check
-        if (safeNow) {
-          m.canStopAfterStep1 = true;
-          legal.push(m);
-        } else {
-          sim.pendingStep = {
-            tileKey: m.toKey, startKey: m.fromKey, pieceId: m.pieceId,
-            moveMode: m.moveMode === 'piece_only' || m.moveMode === 'bard_only' ? 'single' : m.moveMode,
-            ownerSlot: m.ownerSlot, step1Key: m.toKey
-          };
-          const step2Mode = sim.pendingStep.moveMode;
-          const step2Pseudo = this.getPseudoLegalMoves(m.toKey, step2Mode, sim);
-          let hasSafeStep2 = false;
-          for (let j = 0; j < step2Pseudo.length; j++) {
-            const sim2 = this.cloneSimState(sim);
-            this.applyMoveToBoard(step2Pseudo[j], sim2);
-            if (!this.isKingInCheck(m.ownerSlot, sim2)) { hasSafeStep2 = true; break; }
-          }
-          if (hasSafeStep2) {
-            m.canStopAfterStep1 = false;
-            legal.push(m);
-          }
-        }
+      if (!this.isKingInCheck(m.ownerSlot, sim)) {
+        legal.push(m);
       }
     }
     return legal;
+  };
+
+  Proto.getLegalMoveModes = function(fromKey, ownerSlot, state = this._state()) {
+    const modes = this.getAvailableMoveModes(fromKey, ownerSlot, state);
+    return modes.filter(mode => this.getLegalMoves(fromKey, mode, state).length > 0);
   };
 
   Proto.getAllLegalMoves = function(ownerSlot, state = this._state()) {
@@ -244,11 +458,22 @@
     const allowBardShare = (targetType === 'bard' && !!state.settings.fairyPieces);
     const out = [];
 
+    const isTileThreatened = (tileKey) => {
+      for (let oi = 0; oi < state.players.length; oi++) {
+        const opp = state.players[oi];
+        if (opp.slotIdx === ownerSlot || opp.eliminated) continue;
+        if (this.isSquareAttackedBy(tileKey, opp.slotIdx, state)) return true;
+      }
+      return false;
+    };
+
     for (let i = 0; i < zTiles.length; i++) {
       const k = zTiles[i].key;
       const cell = state.getCell(k);
       if (!cell || !cell.piece) {
-        out.push(k);
+        if (targetType !== 'king' || !isTileThreatened(k)) {
+          out.push(k);
+        }
       } else if (allowBardShare && !cell.bard && !cell.piece.tombStone && cell.piece.owner === ownerSlot) {
         out.push(k);
       }
@@ -275,25 +500,21 @@
 
     const fairy = !!state.settings.fairyPieces;
     const isNormal = state.settings.promotionMode === 'normal';
+    const chain = ['pawn', 'bard', 'knight', 'lance', 'rook', 'witch', 'mage', 'queen']
+      .filter(t => fairy || !state.isFairyPiece(t));
 
     if (isNormal) {
       if (pieceType !== 'pawn' && !(pieceType === 'bard' && fairy)) return [];
-      const opts = [];
-      if (pieceType === 'pawn' && fairy) opts.push('bard');
-      opts.push('knight', 'lance', 'rook');
-      if (fairy) opts.push('witch', 'mage');
-      opts.push('queen');
-      return opts;
+      const curVal = state.getPieceValue(pieceType);
+      return chain.filter(t => state.getPieceValue(t) > curVal);
     }
 
-    // Polyeris tiered promotion (stays in place; 1-Queen cap)
-    const hasQueen = state.hasActiveQueen(ownerSlot);
-    if (pieceType === 'pawn') return fairy ? ['bard'] : ['knight'];
-    if (pieceType === 'bard') return ['knight'];
-    if (pieceType === 'knight') return ['lance', 'rook'];
-    if (pieceType === 'lance' || pieceType === 'rook') return fairy ? ['witch', 'mage'] : (hasQueen ? [] : ['queen']);
-    if (pieceType === 'witch' || pieceType === 'mage') return hasQueen ? [] : ['queen'];
-    return [];
+    // Single linear promotion line (stays in place; 1-Queen cap; stops at Queen)
+    const idx = chain.indexOf(pieceType);
+    if (idx < 0 || idx + 1 >= chain.length) return [];
+    const nextType = chain[idx + 1];
+    if (nextType === 'queen' && state.hasActiveQueen(ownerSlot)) return [];
+    return [nextType];
   };
 
   Proto.getRecruitableTypes = function(ownerSlot, state = this._state()) {
@@ -324,13 +545,30 @@
   // 5. LIVE TURN EXECUTION, PROMOTION, RECRUITMENT & CHECKMATE LOOP
   // ========================================================================
   Proto._commitCompletedTurn = function(state) {
+    if (state._replayingRemoteTurn) {
+      state._pendingTurnAction = null;
+      state._turnLogCaptured = false;
+      return;
+    }
     if (global.PolyerisState === state && state.gameStarted) {
-      if (!state._turnLogCaptured) global.NetTurnLog?.beginTurnCapture?.('polyeris');
-      global.NetTurnLog?.finalizeTurnCapture?.('polyeris', state.turnCursor, state.turnNumber);
+      if (state._pendingTurnAction && global.NetTurnLog?.recordPolyerisAction) {
+        global.NetTurnLog.recordPolyerisAction(
+          state._pendingTurnAction,
+          state._turnStartCursor ?? state.turnCursor,
+          state._turnStartNumber ?? state.turnNumber,
+          state.turnCursor,
+          state.turnNumber
+        );
+      } else {
+        if (!state._turnLogCaptured) global.NetTurnLog?.beginTurnCapture?.('polyeris');
+        global.NetTurnLog?.finalizeTurnCapture?.('polyeris', state.turnCursor, state.turnNumber);
+      }
+      state._pendingTurnAction = null;
       state._turnLogCaptured = false;
       global.PolyerisMenuAndHUD?.saveActivePolyerisMatch?.();
       global.NetworkP2PManager?.onTurnAdvancementComplete?.();
     } else {
+      state._pendingTurnAction = null;
       state._turnLogCaptured = false;
     }
   };
@@ -340,8 +578,30 @@
     const player = state.getPlayer(move.ownerSlot);
     if (!player) return { ok: false };
 
-    if (global.PolyerisState === state && state.gameStarted && !state._turnLogCaptured) {
-      global.NetTurnLog?.beginTurnCapture?.('polyeris');
+    if (global.PolyerisState === state && state.gameStarted && !state._replayingRemoteTurn) {
+      state._turnStartCursor = state.turnCursor;
+      state._turnStartNumber = state.turnNumber;
+      state._pendingTurnAction = {
+        kind: 'move',
+        ownerSlot: move.ownerSlot,
+        fromKey: move.fromKey,
+        toKey: move.toKey,
+        moveMode: move.moveMode || 'single',
+        pieceType: move.pieceType,
+        isCapture: !!move.isCapture,
+        isEnPassant: !!move.isEnPassant,
+        epCaptureKey: move.epCaptureKey || null,
+        isJoin: !!move.isJoin,
+        isStep2: !!move.isStep2,
+        isCastling: !!move.isCastling,
+        castleSide: move.castleSide || null,
+        kingFromKey: move.kingFromKey || null,
+        kingToKey: move.kingToKey || null,
+        step1Key: move.step1Key || null,
+        skipKeys: Array.isArray(move.skipKeys) ? move.skipKeys.slice() : null,
+        isKnightLeap: !!move.isKnightLeap,
+        promoType: null
+      };
       state._turnLogCaptured = true;
     }
 
@@ -352,10 +612,14 @@
       player.points += res.capturedPoints;
     }
 
-    // Track En Passant if a Pawn/Bard just completed Step 2 onto an empty tile
-    if (move.isStep2 && !move.isCapture && !move.isJoin && state.pendingStep) {
+    // Track En Passant if a Pawn/Bard (or uncovered paired Bard) moved 2 steps (empty, capture, or join)
+    if (move.isStep2 && (move.step1Key || (Array.isArray(move.skipKeys) && move.skipKeys.length > 0))) {
+      const skipKeys = Array.isArray(move.skipKeys) && move.skipKeys.length > 0
+        ? move.skipKeys.slice()
+        : [move.step1Key];
       state.enPassantTarget = {
-        skipKey: state.pendingStep.step1Key,
+        skipKey: skipKeys[0],
+        skipKeys,
         targetKey: move.toKey,
         ownerSlot: move.ownerSlot,
         pieceId: move.pieceId,
@@ -363,35 +627,18 @@
       };
     }
 
-    // Check King Migration on landing
+    // Check Conquer (King Migration) on landing
     let migration = null;
     if (move.pieceType === 'king') {
       migration = this.applyKingMigration(move.ownerSlot, move.toKey, state);
     }
 
-    state.lastMove = { fromKey: move.fromKey, toKey: move.toKey, ownerSlot: move.ownerSlot };
-
-    // Handle Step 1 of Pawn/Bard -> enter pendingStep if legal Step-2 moves exist
-    if (!move.endsTurn) {
-      const nextMode = (move.moveMode === 'piece_only' || move.moveMode === 'bard_only') ? 'single' : move.moveMode;
-      state.pendingStep = {
-        tileKey: move.toKey,
-        startKey: move.fromKey,
-        pieceId: move.pieceId,
-        moveMode: nextMode,
-        ownerSlot: move.ownerSlot,
-        step1Key: move.toKey
-      };
-      const step2Moves = this.getLegalMoves(move.toKey, nextMode, state);
-      if (step2Moves.length > 0) {
-        return { ok: true, status: 'pending_step2', migration, capturedPoints: res.capturedPoints };
-      }
-      // No legal step-2 moves -> auto-finish step 1
-      return this.finishPendingStep(state);
-    }
+    const pathTiles = this.getMovePathTiles(move, state);
+    state.lastMove = { fromKey: move.fromKey, toKey: move.toKey, ownerSlot: move.ownerSlot, pathTiles };
+    state.recordPastMovePath?.(move.ownerSlot, state.getColorHex(player.colorKey), pathTiles, !!move.isStep2);
 
     state.pendingStep = null;
-    return this._afterMoveComplete(move.toKey, move.ownerSlot, state, { migration, capturedPoints: res.capturedPoints });
+    return this._afterMoveComplete(move.toKey, move.ownerSlot, state, { migration, capturedPoints: res.capturedPoints, pathTiles });
   };
 
   Proto.finishPendingStep = function(state = this._state()) {
@@ -424,6 +671,7 @@
   Proto.executePromotion = function(chosenType, _placementKey = null, state = this._state()) {
     const pp = state.pendingPromotion;
     if (!pp) return { ok: false };
+    if (state._pendingTurnAction) state._pendingTurnAction.promoType = chosenType || null;
     if (!chosenType) {
       // Declined promotion -> keep piece as-is and advance turn
       state.pendingPromotion = null;
@@ -443,35 +691,49 @@
   Proto.executeRecruit = function(chosenType, placementKey, state = this._state()) {
     const ownerSlot = state.getCurrentSlot();
     const player = state.getPlayer(ownerSlot);
-    if (!player || !chosenType || !placementKey) return { ok: false };
+    if (!player || !placementKey) return { ok: false };
 
     const isRescue = !!(state.pendingEmergencyRescue && state.pendingEmergencyRescue.ownerSlot === ownerSlot);
-    const cost = state.getRecruitCost(chosenType);
+    const effectiveType = isRescue ? 'king' : chosenType;
+    if (!effectiveType) return { ok: false };
+
+    const cost = state.getRecruitCost(effectiveType);
     if (cost === null || player.points < cost) return { ok: false };
 
-    const validTiles = this.getValidHomePlacementTiles(chosenType, ownerSlot, state);
+    const validTiles = this.getValidHomePlacementTiles(effectiveType, ownerSlot, state);
     if (!validTiles.includes(placementKey)) return { ok: false };
 
-    if (global.PolyerisState === state && state.gameStarted && !state._turnLogCaptured) {
-      global.NetTurnLog?.beginTurnCapture?.('polyeris');
+    if (global.PolyerisState === state && state.gameStarted && !state._replayingRemoteTurn) {
+      state._turnStartCursor = state.turnCursor;
+      state._turnStartNumber = state.turnNumber;
+      state._pendingTurnAction = {
+        kind: isRescue ? 'emergency_king' : 'recruit',
+        ownerSlot,
+        chosenType: effectiveType,
+        tileKey: placementKey,
+        isEmergencyRescue: isRescue
+      };
       state._turnLogCaptured = true;
     }
 
     player.points -= cost;
-    const spawned = state.makeCheto(isRescue ? 'king' : chosenType, ownerSlot);
+    const spawned = state.makeCheto(effectiveType, ownerSlot, true);
     const dest = state.getCell(placementKey);
-    if (!isRescue && chosenType === 'bard' && dest && dest.piece && !dest.bard) {
+    if (!isRescue && effectiveType === 'bard' && dest && dest.piece && !dest.bard) {
       state.board.set(placementKey, { piece: dest.piece, bard: spawned });
     } else {
       state.board.set(placementKey, { piece: spawned, bard: null });
     }
-    state.lastMove = { fromKey: placementKey, toKey: placementKey, ownerSlot };
+
+    state.lastMove = { fromKey: placementKey, toKey: placementKey, ownerSlot, kind: isRescue ? 'emergency_king' : 'recruit' };
+    state.recordPastMovePath?.(ownerSlot, state.getColorHex(player.colorKey), [placementKey]);
     state.pendingRecruit = null;
 
     if (isRescue) {
-      // Emergency Queen recruit auto-promoted to King -> immediately restart check evaluation!
+      // Direct King Emergency Succession counts as the move for this player's turn (un-threatened home tile only)
       state.pendingEmergencyRescue = null;
-      return Object.assign({ ok: true, status: 'rescue_recheck' }, this.evaluateTurnStart(ownerSlot, state));
+      player.inCheck = this.isKingInCheck(ownerSlot, state);
+      return Object.assign({ ok: true, status: 'turn_advanced', isEmergencyRescue: true }, this.advanceTurn(state));
     }
 
     return Object.assign({ ok: true, status: 'turn_advanced' }, this.advanceTurn(state));
@@ -480,8 +742,10 @@
   Proto.declineEmergencyRescue = function(state = this._state()) {
     const rescue = state.pendingEmergencyRescue;
     if (!rescue) return { ok: false };
-    if (global.PolyerisState === state && state.gameStarted && !state._turnLogCaptured) {
-      global.NetTurnLog?.beginTurnCapture?.('polyeris');
+    if (global.PolyerisState === state && state.gameStarted && !state._replayingRemoteTurn) {
+      state._turnStartCursor = state.turnCursor;
+      state._turnStartNumber = state.turnNumber;
+      state._pendingTurnAction = { kind: 'decline_rescue', ownerSlot: rescue.ownerSlot };
       state._turnLogCaptured = true;
     }
     state.pendingEmergencyRescue = null;
@@ -516,6 +780,7 @@
     if (!player || player.eliminated) return this.advanceTurn(state);
 
     this.clearExpiredEnPassant(slotIdx, state);
+    state.clearPastMovePathForOwner?.(slotIdx);
     let guard = 0;
 
     while (guard++ < 16) {
@@ -539,18 +804,24 @@
         return { turnStatus: 'stalemate', activeSlot: slotIdx };
       }
 
-      // CHECKMATE: Remove checkmated King
+      // CHECKMATE: Treat King as captured -> +9 pts (+11 if paired with Bard) per unique threatening player
       const kingKey = state.findKingTile(slotIdx);
       if (kingKey) {
         const kCell = state.getCell(kingKey);
-        if (kCell?.bard) {
-          state.board.set(kingKey, { piece: kCell.bard, bard: null });
-        } else {
-          state.board.delete(kingKey);
+        const hasPairedBard = !!(kCell?.bard && !kCell.bard.tombStone);
+        const rewardPerPlayer = state.getPieceValue('king') + (hasPairedBard ? state.getPieceValue('bard') : 0);
+        for (let i = 0; i < state.players.length; i++) {
+          const opp = state.players[i];
+          if (opp.slotIdx === slotIdx || opp.eliminated) continue;
+          if (this.isSquareAttackedBy(kingKey, opp.slotIdx, state)) {
+            opp.points += rewardPerPlayer;
+          }
         }
+        // Eliminate both the checkmated King and any paired Bard on its tile
+        state.board.delete(kingKey);
       }
 
-      // Queen Succession: existing Queen promotes to King & immediately restarts check evaluation
+      // Queen Succession: on-board Queen becomes King -> Conquer (if ON) FIRST, then re-evaluate Check/Double-Checkmate
       if (state.settings.queenSuccession) {
         let queenKey = null;
         for (const [k, c] of state.board.entries()) {
@@ -560,21 +831,25 @@
           }
         }
         if (queenKey) {
-          state.getCell(queenKey).piece.type = 'king';
-          continue; // Immediately restart check evaluation on this same turn!
-        }
-
-        // Emergency Queen Recruit Rescue (12 pts + open home-zone tile)
-        if (state.settings.recruiting && player.points >= 12) {
-          const openTiles = this.getValidHomePlacementTiles('queen', slotIdx, state);
-          if (openTiles.length > 0) {
-            state.pendingEmergencyRescue = { ownerSlot: slotIdx, cost: 12, validTiles: openTiles };
-            return { turnStatus: 'emergency_rescue', activeSlot: slotIdx };
-          }
+          const promotedKing = state.getCell(queenKey).piece;
+          promotedKing.type = 'king';
+          promotedKing.hasMoved = true;
+          this.applyKingMigration(slotIdx, queenKey, state);
+          continue; // Immediately run check/checkmate evaluation on the new King
         }
       }
 
-      // No King, no Queen succession -> eliminate player
+      // Emergency Succession: if Recruiting is ON, spawn King at 3x value (27 pts) onto an un-threatened open home tile
+      const rescueCost = state.getRecruitCost('king');
+      if (state.settings.recruiting && rescueCost !== null && player.points >= rescueCost) {
+        const openTiles = this.getValidHomePlacementTiles('king', slotIdx, state);
+        if (openTiles.length > 0) {
+          state.pendingEmergencyRescue = { ownerSlot: slotIdx, cost: rescueCost, pieceType: 'king', validTiles: openTiles };
+          return { turnStatus: 'emergency_rescue', activeSlot: slotIdx };
+        }
+      }
+
+      // No King, no Queen/un-threatened Emergency succession -> eliminate player
       return this._eliminateAndAdvance(slotIdx, state);
     }
 
@@ -588,7 +863,12 @@
       player.inCheck = false;
       if (state.settings.tombStoning) {
         if (player.homeZone >= 0) {
-          state.zoneOwners[player.homeZone] = { state: 'eliminated', ownerSlot: slotIdx };
+          state.zoneOwners[player.homeZone] = {
+            state: 'eliminated',
+            ownerSlot: slotIdx,
+            originalOwnerSlot: slotIdx,
+            originalColorKey: player.colorKey
+          };
         }
         for (const cell of state.board.values()) {
           if (cell.piece && cell.piece.owner === slotIdx) cell.piece.tombStone = true;

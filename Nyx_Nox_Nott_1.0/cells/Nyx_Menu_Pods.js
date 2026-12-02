@@ -312,7 +312,11 @@
           }
         },
         onConfirm: () => this.confirmTextPopup(),
-        onCancel: () => this.cancelTextPopup()
+        onCancel: () => this.cancelTextPopup(),
+        onKeyboardChange: () => {
+          const box = this.containerNode?.children?.find?.(c => c.id === 'nyx-txt-box');
+          if (box) global.NammuMobileInputBar?.applyPopupOffset?.(box, this.engine);
+        }
       });
       return;
     }
@@ -432,6 +436,7 @@
 
     this.containerNode.addChild(scrim);
     this.containerNode.addChild(box);
+    global.NammuMobileInputBar?.applyPopupOffset?.(box, this.engine);
     if (!tp.expanded && tp.originNode && global.TweenOrchestrator?.expandFrame) {
       tp.expanded = true;
       global.TweenOrchestrator.expandFrame(box, tp.originNode);

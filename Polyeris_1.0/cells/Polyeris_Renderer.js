@@ -43,6 +43,7 @@
 
       this.viewAngleRad = 0;
       this.targetViewAngleRad = 0;
+      this._rotAnim = null;
       this._lastFrameMs = 0;
       this._pulseTime = 0;
 
@@ -56,10 +57,24 @@
       this.matchStartAnim = null;
       this.matchEndAnim = null;
 
-      // Interactive selection state
+      // Interactive white cursor & ghost staging state
+      this.cursorKey = null;
+      this.upDownAxisState = 0; // Alternating Up/Down adjacent toggle (matches Puzzle & Nyx)
       this.selectedKey = null;
       this.selectedMoveMode = 'single'; // 'single' | 'pair' | 'piece_only' | 'bard_only'
       this.legalMoves = [];
+      this.stagedMove = null;
+      this.stagedPreviewMoves = [];
+      this.stagedTetherAlpha = 0.0;
+      this.stagedRecruit = null; // { chosenType, tileKey, isEmergencyRescue }
+
+      // Highlight modes & 3 H-Beat multi-layer cross-fade state
+      this.highlightMode = 'zone'; // 'zone' | 'threat_map' | 'target'
+      this.capInspectSlot = null;
+      this._zoneLayerAlpha = 1.0;
+      this._fadeLayers = []; // [{ kind: 'threat_map'|'target', slotIdx, alpha, dir: +1|-1 }]
+      this._inCheckLockActive = false;
+      this._castleAnimStartMs = 0;
 
       // Input listeners
       this._boundCanvas = null;
@@ -75,7 +90,9 @@
       this.engine = hexUIEngine;
       this.mounted = true;
       this.clearSelection();
+      this.resetHighlightModes(true);
       this.syncViewToActivePlayer(true);
+      this.ensureValidCursor(true);
       this.resetCamera();
       hexUIEngine.boardRenderDelegate = (ctx, ox, oy, node) => this.renderInsideFrame(ctx, ox, oy, node);
       const canvas = hexUIEngine.canvas || global.document?.getElementById('canvas-board-overlay');
@@ -85,6 +102,8 @@
     unmount() {
       this.mounted = false;
       this.clearSelection();
+      this.resetHighlightModes(true);
+      global.PolyerisTurnFX?.resetAll?.();
       if (this.engine && this.engine.boardRenderDelegate) {
         this.engine.boardRenderDelegate = null;
       }
@@ -100,6 +119,420 @@
       this.selectedKey = null;
       this.selectedMoveMode = 'single';
       this.legalMoves = [];
+      this.stagedMove = null;
+      this.stagedPreviewMoves = [];
+      this.stagedTetherAlpha = 0.0;
+      this.stagedRecruit = null;
+    }
+
+    resetHighlightModes(instant = false) {
+      this.highlightMode = 'zone';
+      this._inCheckLockActive = false;
+      if (instant) {
+        this._zoneLayerAlpha = 1.0;
+        this._fadeLayers = [];
+      } else {
+        this._fadeLayers.forEach(l => { l.dir = -1; });
+      }
+      global.PolyerisTurnFX?.resetCrossFade?.(instant);
+    }
+
+    _getThreeBeatsSec() {
+      return global.H_TIMING?.THREE_BEATS_SEC ?? (3 * Math.pow(12, 8) / 1420405751.768);
+    }
+
+    _pushFadeInLayer(kind, slotIdx = null) {
+      for (let i = 0; i < this._fadeLayers.length; i++) {
+        this._fadeLayers[i].dir = -1;
+      }
+      const existing = this._fadeLayers.find(l => l.kind === kind && l.slotIdx === slotIdx);
+      if (existing) {
+        existing.dir = 1;
+      } else {
+        this._fadeLayers.push({ kind, slotIdx, alpha: 0.0, dir: 1 });
+      }
+    }
+
+    _updateCrossFades(dt) {
+      const tetherRate = 1 / Math.max(0.05, this._getThreeBeatsSec() / 3);
+      if (this.stagedMove) {
+        this.stagedTetherAlpha = Math.min(1.0, this.stagedTetherAlpha + tetherRate * dt);
+      } else {
+        this.stagedTetherAlpha = 0.0;
+      }
+
+      if (global.PolyerisTurnFX?.updateCrossFade) {
+        global.PolyerisTurnFX.updateCrossFade(dt, this);
+        return;
+      }
+      const rate = 1 / Math.max(0.05, this._getThreeBeatsSec());
+      const wantZone = (this.highlightMode === 'zone') ? 1.0 : 0.0;
+      if (this._zoneLayerAlpha < wantZone) {
+        this._zoneLayerAlpha = Math.min(wantZone, this._zoneLayerAlpha + rate * dt);
+      } else if (this._zoneLayerAlpha > wantZone) {
+        this._zoneLayerAlpha = Math.max(wantZone, this._zoneLayerAlpha - rate * dt);
+      }
+
+      for (let i = this._fadeLayers.length - 1; i >= 0; i--) {
+        const l = this._fadeLayers[i];
+        l.alpha = Math.max(0, Math.min(1, l.alpha + l.dir * rate * dt));
+        if (l.dir < 0 && l.alpha <= 0.001) {
+          this._fadeLayers.splice(i, 1);
+        }
+      }
+    }
+
+    getZoneLayerAlpha() {
+      return global.PolyerisTurnFX?.getZoneLayerAlpha
+        ? global.PolyerisTurnFX.getZoneLayerAlpha()
+        : this._zoneLayerAlpha;
+    }
+
+    getActiveFadeLayers() {
+      return global.PolyerisTurnFX?.getFadeLayers
+        ? global.PolyerisTurnFX.getFadeLayers()
+        : this._fadeLayers;
+    }
+
+    getInspectedCapSlot() {
+      const state = global.PolyerisState;
+      if (!state || !state.turnOrder?.length) return 0;
+      const valid = state.turnOrder.filter(s => {
+        const p = state.getPlayer(s);
+        return p && !p.eliminated;
+      });
+      if (!valid.length) return state.getCurrentSlot();
+      if (this.capInspectSlot !== null && valid.includes(this.capInspectSlot)) return this.capInspectSlot;
+      const cur = state.getCurrentSlot();
+      this.capInspectSlot = valid.includes(cur) ? cur : valid[0];
+      return this.capInspectSlot;
+    }
+
+    syncCheckLockState() {
+      const state = global.PolyerisState;
+      if (!state || !state.gameStarted || state.gameOver) {
+        if (this._inCheckLockActive) {
+          this._inCheckLockActive = false;
+          this.deactivateSpecialHighlightMode();
+        }
+        return;
+      }
+      const cur = state.getCurrentPlayer();
+      const shouldLock = !!(cur && !cur.eliminated && cur.inCheck && state.findKingTile(cur.slotIdx));
+      if (shouldLock && !this._inCheckLockActive) {
+        this._inCheckLockActive = true;
+        this.highlightMode = 'target';
+        this._pushFadeInLayer('target', cur.slotIdx);
+      } else if (!shouldLock && this._inCheckLockActive) {
+        this._inCheckLockActive = false;
+        this.highlightMode = 'zone';
+        this._fadeLayers.forEach(l => { l.dir = -1; });
+      }
+    }
+
+    isInCheckLock() {
+      return !!this._inCheckLockActive;
+    }
+
+    activateOrCycleThreatMap() {
+      const state = global.PolyerisState;
+      if (!state || !state.gameStarted || this.isRotating()) return false;
+      const valid = state.turnOrder.filter(s => {
+        const p = state.getPlayer(s);
+        return p && !p.eliminated;
+      });
+      if (!valid.length) return false;
+      const curDisp = this.getInspectedCapSlot();
+
+      // While locked in Check: cycle displayed capture scores only (do NOT show threat maps)
+      if (this._inCheckLockActive) {
+        const idx = valid.indexOf(curDisp);
+        this.capInspectSlot = valid[(idx + 1) % valid.length];
+        global.AudioSynth?.playClick?.();
+        global.PolyerisMenuAndHUD?.syncAll?.();
+        return true;
+      }
+
+      if (this.highlightMode !== 'threat_map') {
+        // First click activates threat map for currently displayed player without cycling yet
+        this.highlightMode = 'threat_map';
+        this._pushFadeInLayer('threat_map', curDisp);
+      } else {
+        // Subsequent clicks while active cycle to next active player in turn order
+        const idx = valid.indexOf(curDisp);
+        const nextSlot = valid[(idx + 1) % valid.length];
+        this.capInspectSlot = nextSlot;
+        this._pushFadeInLayer('threat_map', nextSlot);
+      }
+      global.AudioSynth?.playClick?.();
+      global.PolyerisMenuAndHUD?.syncAll?.();
+      return true;
+    }
+
+    toggleTargetMode() {
+      const state = global.PolyerisState;
+      if (!state || !state.gameStarted || this.isRotating()) return false;
+      if (this._inCheckLockActive) {
+        // Locked on King's tile while in Check
+        global.AudioSynth?.playClick?.();
+        return false;
+      }
+      if (this.highlightMode === 'target') {
+        this.highlightMode = 'zone';
+        this._fadeLayers.forEach(l => { l.dir = -1; });
+      } else {
+        if (this.stagedMove) {
+          // Do not undo a staged placement; just deactivate select mode
+          this.selectedKey = null;
+          this.selectedMoveMode = 'single';
+          this.legalMoves = [];
+        } else if (this.selectedKey) {
+          this.clearSelection();
+        }
+        this.highlightMode = 'target';
+        this._pushFadeInLayer('target', null);
+      }
+      global.AudioSynth?.playClick?.();
+      global.PolyerisMenuAndHUD?.syncAll?.();
+      return true;
+    }
+
+    deactivateSpecialHighlightMode() {
+      if (this._inCheckLockActive) return;
+      if (this.highlightMode !== 'zone') {
+        this.highlightMode = 'zone';
+        this._fadeLayers.forEach(l => { l.dir = -1; });
+      }
+    }
+
+    isInRecruitPlacementMode() {
+      const state = global.PolyerisState;
+      return !!(state && (state.pendingEmergencyRescue || state.pendingRecruit?.chosenType));
+    }
+
+    getActivePlacementTiles() {
+      const state = global.PolyerisState;
+      const rules = global.PolyerisRules;
+      if (!state || !rules) return null;
+      if (state.pendingEmergencyRescue?.validTiles?.length) {
+        return state.pendingEmergencyRescue.validTiles;
+      }
+      if (state.pendingRecruit?.chosenType) {
+        return rules.getValidHomePlacementTiles(state.pendingRecruit.chosenType, state.getCurrentSlot(), state);
+      }
+      return null;
+    }
+
+    ensureValidCursor(snapToKing = false) {
+      const state = global.PolyerisState;
+      if (!state || !state.tiles?.size) return;
+      const validPlace = this.getActivePlacementTiles();
+      if (validPlace && validPlace.length > 0) {
+        if (!this.cursorKey || !validPlace.includes(this.cursorKey)) {
+          this.cursorKey = validPlace[0];
+        }
+        return;
+      }
+      if (snapToKing || !this.cursorKey || !state.tiles.has(this.cursorKey)) {
+        const kKey = state.findKingTile?.(state.getCurrentSlot());
+        this.cursorKey = (kKey && state.tiles.has(kKey)) ? kKey : (state.tiles.has('0,0') ? '0,0' : state.tiles.keys().next().value);
+        this.upDownAxisState = 0;
+      }
+    }
+
+    moveCursor(dir) {
+      const state = global.PolyerisState;
+      const math = global.PolyerisBoardMath;
+      if (!state || !math || !state.gameStarted || this.isRotating()) return false;
+      this.ensureValidCursor(false);
+      const validPlace = this.getActivePlacementTiles();
+      const allowedSet = (validPlace && validPlace.length > 0) ? new Set(validPlace) : null;
+      const res = math.stepCursorInDirection(this.cursorKey, dir, state.tiles, this.viewAngleRad, allowedSet, this.upDownAxisState);
+      const next = (res && typeof res === 'object') ? res.key : res;
+      if (res && typeof res === 'object' && typeof res.nextAxisState === 'number') {
+        this.upDownAxisState = res.nextAxisState;
+      }
+      if (next && next !== this.cursorKey) {
+        this.cursorKey = next;
+        global.AudioSynth?.playClick?.();
+        global.PolyerisMenuAndHUD?.syncAll?.();
+        return true;
+      }
+      return false;
+    }
+
+    hasStagedAction() {
+      return !!(this.stagedMove || this.stagedRecruit);
+    }
+
+    selectAtCursor() {
+      if (!this._canLocalActOnBoard()) { global.AudioSynth?.playCancel?.(); return false; }
+      const state = global.PolyerisState;
+      if (!state || !this.cursorKey) return false;
+      if (this.isInRecruitPlacementMode()) return false;
+      this.deactivateSpecialHighlightMode();
+      const cell = state.getCell(this.cursorKey);
+      const curSlot = state.getCurrentSlot();
+      if (cell?.piece && !cell.piece.tombStone && cell.piece.owner === curSlot) {
+        this.stagedMove = null;
+        this.stagedPreviewMoves = [];
+        this.selectTile(this.cursorKey);
+        global.AudioSynth?.playClick?.();
+        global.PolyerisMenuAndHUD?.syncAll?.();
+        return true;
+      }
+      global.AudioSynth?.playCancel?.();
+      return false;
+    }
+
+    placeAtCursor() {
+      if (!this._canLocalActOnBoard()) { global.AudioSynth?.playCancel?.(); return false; }
+      const state = global.PolyerisState;
+      const rules = global.PolyerisRules;
+      if (!state || !rules || !this.cursorKey) return false;
+
+      // 1. Recruit / Emergency King Zone Placement (valid tiles only)
+      const validPlace = this.getActivePlacementTiles();
+      if (validPlace) {
+        if (!validPlace.includes(this.cursorKey)) {
+          global.AudioSynth?.playCancel?.();
+          return false;
+        }
+        const isRescue = !!state.pendingEmergencyRescue;
+        const chosenType = isRescue ? 'king' : state.pendingRecruit?.chosenType;
+        this.stagedRecruit = { chosenType, tileKey: this.cursorKey, isEmergencyRescue: isRescue };
+        const owner = state.getCurrentPlayer();
+        global.PolyerisTurnFX?.triggerPlacementRipple?.(this.cursorKey, owner ? state.getColorHex(owner.colorKey) : '#fff700');
+        global.AudioSynth?.playClick?.();
+        global.PolyerisMenuAndHUD?.syncAll?.();
+        return true;
+      }
+
+      // 2a. Second+ placement click toggles Pawn/Bard forward-diagonal joint (Left <-> Right)
+      if (this.stagedMove) {
+        if (this.stagedMove.altStep1Key && this.cursorKey === this.stagedMove.toKey) {
+          const mv = this.stagedMove;
+          const nextStep = mv.altStep1Key;
+          mv.altStep1Key = mv.step1Key;
+          mv.step1Key = nextStep;
+          mv.skipKeys = [nextStep];
+          mv.pathTiles = [mv.fromKey, nextStep, mv.toKey];
+          global.AudioSynth?.playClick?.();
+          global.PolyerisMenuAndHUD?.syncAll?.();
+          return true;
+        }
+        global.AudioSynth?.playCancel?.();
+        return false;
+      }
+
+      // 2b. Normal Move Staging (strictly valid legal destination tiles only)
+      if (!this.selectedKey) {
+        global.AudioSynth?.playCancel?.();
+        return false;
+      }
+      const rawMove = this.legalMoves.find(m => m.toKey === this.cursorKey);
+      if (!rawMove) {
+        global.AudioSynth?.playCancel?.();
+        return false;
+      }
+      const move = Object.assign({}, rawMove, {
+        skipKeys: Array.isArray(rawMove.skipKeys) ? rawMove.skipKeys.slice() : null,
+        pathTiles: Array.isArray(rawMove.pathTiles) ? rawMove.pathTiles.slice() : null
+      });
+      this.deactivateSpecialHighlightMode();
+      this.stagedMove = move;
+      this.stagedTetherAlpha = 0.0;
+      this.stagedPreviewMoves = this._computeStagedPreviewMoves(move, state, rules);
+      global.AudioSynth?.playClick?.();
+      global.PolyerisMenuAndHUD?.syncAll?.();
+      return true;
+    }
+
+    _computeStagedPreviewMoves(move, state, rules) {
+      if (!move || !state || !rules) return [];
+      const sim = rules.cloneSimState(state);
+      rules.applyMoveToBoard(move, sim);
+      if (move.pieceType === 'king') rules.applyKingMigration(move.ownerSlot, move.toKey, sim);
+      const cell = sim.getCell(move.toKey);
+      if (!cell || !cell.piece) return [];
+      const nextMode = cell.bard ? 'pair' : 'single';
+      return rules.getPseudoLegalMoves(move.toKey, nextMode, sim);
+    }
+
+    cancelStaging() {
+      if (this.stagedRecruit) {
+        this.stagedRecruit = null;
+        global.AudioSynth?.playClick?.();
+        global.PolyerisMenuAndHUD?.syncAll?.();
+        return true;
+      }
+      if (this.stagedMove) {
+        this.stagedMove = null;
+        this.stagedPreviewMoves = [];
+        this.stagedTetherAlpha = 0.0;
+        global.AudioSynth?.playClick?.();
+        global.PolyerisMenuAndHUD?.syncAll?.();
+        return true;
+      }
+      if (this.selectedKey) {
+        this.clearSelection();
+        global.AudioSynth?.playClick?.();
+        global.PolyerisMenuAndHUD?.syncAll?.();
+        return true;
+      }
+      return false;
+    }
+
+    commitStagedTurn() {
+      if (!this._canLocalActOnBoard()) { global.AudioSynth?.playCancel?.(); return false; }
+      const state = global.PolyerisState;
+      const rules = global.PolyerisRules;
+      if (!state || !rules || state.gameOver) return false;
+
+      if (this.stagedRecruit) {
+        const sr = this.stagedRecruit;
+        this.stagedRecruit = null;
+        if (global.PolyerisTurnFX?.playRecruitCommit) {
+          global.PolyerisTurnFX.playRecruitCommit(sr, () => {
+            rules.executeRecruit(sr.chosenType, sr.tileKey, state);
+            this._afterActionCleanup();
+          });
+          return true;
+        }
+        const res = rules.executeRecruit(sr.chosenType, sr.tileKey, state);
+        if (res?.ok) {
+          this._afterActionCleanup();
+          if (sr.isEmergencyRescue) global.AudioSynth?.playReward?.();
+          else global.AudioSynth?.playConfirm?.();
+          return true;
+        }
+        return false;
+      }
+
+      if (this.stagedMove) {
+        const mv = this.stagedMove;
+        const ghostAlpha = 0.55 * Math.max(0.0, Math.min(1.0, this.stagedTetherAlpha || 1.0));
+        this.stagedMove = null;
+        this.stagedPreviewMoves = [];
+        this.stagedTetherAlpha = 0.0;
+        if (global.PolyerisTurnFX?.playMoveCommit) {
+          global.PolyerisTurnFX.playMoveCommit(mv, () => {
+            const res = rules.executeMove(mv, state);
+            if (res?.migration) this.invalidateBackground();
+            this._afterActionCleanup();
+          }, { showGhostTether: true, ghostAlpha });
+          return true;
+        }
+        const res = rules.executeMove(mv, state);
+        if (res?.ok) {
+          if (res.migration) this.invalidateBackground();
+          this._afterActionCleanup();
+          if (res.capturedPoints > 0) global.AudioSynth?.playDamage?.();
+          else global.AudioSynth?.playMove?.();
+          return true;
+        }
+      }
+      return false;
     }
 
     getStandardZoom(frameW = 900, frameH = 790) {
@@ -166,12 +599,37 @@
 
       const desired = math.getViewRotationAngle(targetZone);
       this.targetViewAngleRad = desired;
-      if (instant) this.viewAngleRad = desired;
+      if (instant) {
+        this.viewAngleRad = desired;
+        this._rotAnim = null;
+        return;
+      }
+      const delta = shortestAngleDelta(this.viewAngleRad, desired);
+      if (Math.abs(delta) < 0.0015) {
+        this.viewAngleRad = desired;
+        this._rotAnim = null;
+        return;
+      }
+      const beatSec = global.H_TIMING?.BEAT_SEC ?? (Math.pow(12, 8) / 1420405751.768);
+      this._pointerDown = false;
+      this._dragged = false;
+      this._rotAnim = {
+        startRad: this.viewAngleRad,
+        targetRad: desired,
+        deltaRad: delta,
+        elapsedSec: 0,
+        durationSec: beatSec * 8
+      };
+    }
+
+    isRotating() {
+      return !!this._rotAnim;
     }
 
     _canLocalActOnBoard() {
       const state = global.PolyerisState;
       if (!state || !state.gameStarted || state.gameOver) return false;
+      if (this.isRotating() || global.PolyerisTurnFX?.isBusy?.()) return false;
       const net = global.NetworkP2PManager;
       if (net?.isConnected?.()) {
         if (global.NetTurnLog?.hasPendingEntries?.() || global.NetTurnLog?.active) return false;
@@ -187,7 +645,7 @@
       if (!this._canLocalActOnBoard()) { global.AudioSynth?.playCancel?.(); return false; }
       const state = global.PolyerisState;
       const rules = global.PolyerisRules;
-      if (!state || !rules || !this.selectedKey || state.pendingStep) return false;
+      if (!state || !rules || !this.selectedKey || this.stagedMove) return false;
       const owner = state.getCurrentSlot();
       const modes = rules.getAvailableMoveModes(this.selectedKey, owner, state);
       if (modes.length <= 1) return false;
@@ -210,9 +668,16 @@
         this.clearSelection();
         return false;
       }
+      this.deactivateSpecialHighlightMode();
       this.selectedKey = key;
-      this.selectedMoveMode = (preferredMode && modes.includes(preferredMode)) ? preferredMode : modes[0];
+      if (preferredMode && modes.includes(preferredMode)) {
+        this.selectedMoveMode = preferredMode;
+      } else {
+        const legalModes = rules.getLegalMoveModes ? rules.getLegalMoveModes(key, owner, state) : [];
+        this.selectedMoveMode = legalModes.includes('pair') ? 'pair' : (legalModes[0] || modes[0]);
+      }
       this.legalMoves = rules.getLegalMoves(key, this.selectedMoveMode, state);
+      this._castleAnimStartMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
       return true;
     }
 
@@ -221,9 +686,10 @@
     // ========================================================================
     _isModalBlocking() {
       if (!this.engine || !this.engine.baseLayerVisible || !this.engine.baseLayerInteractive) return true;
-      if (this.matchStartAnim || this.matchEndAnim) return true;
+      if (this.matchStartAnim || this.matchEndAnim || this.isRotating()) return true;
       if (this.engine.hasForegroundOverlay?.()) return true;
       if (global.PolyerisMenuAndHUD?.isBlockingBoard?.()) return true;
+      if (global.PolyerisRecruitCanvas?.isOpen?.()) return true;
       if (global.ChetoStudioCanvas?.isOpen?.()) return true;
       return false;
     }
@@ -268,6 +734,16 @@
       const onMouseMove = (e) => {
         if (!this.mounted || isSynth(e)) return;
         if (this._pointerDown && Math.hypot(e.clientX - this._downX, e.clientY - this._downY) > 7) this._dragged = true;
+        if (!this._pointerDown && !this._isModalBlocking() && e.target === canvas) {
+          const tile = this._screenToTile(this._getCanvasPos(canvas, e));
+          if (tile && tile.key !== this.cursorKey) {
+            const validPlace = this.getActivePlacementTiles();
+            if (!validPlace || validPlace.includes(tile.key)) {
+              this.cursorKey = tile.key;
+              global.PolyerisMenuAndHUD?.syncAll?.();
+            }
+          }
+        }
       };
       const onMouseDown = (e) => {
         if (!this.mounted || e.button !== 0 || isSynth(e) || this._isModalBlocking()) return;
@@ -336,92 +812,155 @@
     }
 
     handleBoardClick(tile) {
-      if (!this._canLocalActOnBoard()) { global.AudioSynth?.playCancel?.(); return false; }
       const state = global.PolyerisState;
       const rules = global.PolyerisRules;
       if (!state || !rules || !state.gameStarted || state.gameOver) return false;
 
+      const key = tile.key;
+      const validPlace = this.getActivePlacementTiles();
+
+      // Always move white cursor on click/tap (restricted to valid tiles during Recruit/Emergency placement)
+      if (!validPlace || validPlace.includes(key)) {
+        this.cursorKey = key;
+      }
+
+      const cell = state.getCell(key);
+      if (!this._canLocalActOnBoard()) {
+        if (!validPlace && state.gameStarted && !state.gameOver && !global.PolyerisTurnFX?.isBusy?.() && (!cell || !cell.piece)) {
+          return this.toggleTargetMode();
+        }
+        global.PolyerisMenuAndHUD?.syncAll?.();
+        return false;
+      }
+
       const cur = state.getCurrentPlayer();
       if (!cur || cur.isNpc || cur.eliminated) return false;
-      const key = tile.key;
 
-      // 1. Emergency Queen Checkmate Rescue placement
-      if (state.pendingEmergencyRescue) {
-        if (state.pendingEmergencyRescue.validTiles.includes(key)) {
-          rules.executeRecruit('queen', key, state);
-          this._afterActionCleanup();
-          global.AudioSynth?.playReward?.();
-          return true;
+      // 1. Recruit / Emergency King Zone Placement -> stage on valid tile (Place)
+      if (validPlace) {
+        if (validPlace.includes(key)) {
+          return this.placeAtCursor();
         }
+        global.AudioSynth?.playCancel?.();
         return false;
       }
 
-      // 2. Recruitment home-zone tile placement
-      if (state.pendingRecruit && state.pendingRecruit.chosenType) {
-        const valid = rules.getValidHomePlacementTiles(state.pendingRecruit.chosenType, cur.slotIdx, state);
-        if (valid.includes(key)) {
-          rules.executeRecruit(state.pendingRecruit.chosenType, key, state);
-          this._afterActionCleanup();
-          global.AudioSynth?.playConfirm?.();
-          return true;
-        }
-        return false;
+      // 2a. Clicking the staged forward-diagonal destination again toggles Left <-> Right joint
+      if (this.stagedMove && this.stagedMove.altStep1Key && key === this.stagedMove.toKey) {
+        return this.placeAtCursor();
       }
 
-      // 3. Execute clicked legal destination move
-      const move = this.legalMoves.find(m => m.toKey === key);
-      if (move) {
-        const res = rules.executeMove(move, state);
-        if (res.ok) {
-          if (res.migration) this.invalidateBackground();
-          if (res.status === 'pending_step2' && state.pendingStep) {
-            this.selectTile(state.pendingStep.tileKey, state.pendingStep.moveMode);
-            global.AudioSynth?.playMove?.();
-          } else {
-            this._afterActionCleanup();
-            if (res.capturedPoints > 0) global.AudioSynth?.playDamage?.();
-            else global.AudioSynth?.playMove?.();
-          }
-          global.PolyerisMenuAndHUD?.syncAll?.();
-          return true;
+      // 2b. If a piece is selected and not yet staged: clicking a legal destination stages it (Place)
+      if (this.selectedKey && !this.stagedMove) {
+        const move = this.legalMoves.find(m => m.toKey === key);
+        if (move) {
+          return this.placeAtCursor();
+        }
+        // Re-clicking the same paired tile cycles Both / Piece / Bard
+        if (key === this.selectedKey && cell?.bard && !cell.bard.tombStone) {
+          return this.cycleMoveMode();
         }
       }
 
-      // 5. Pending Step 1 -> clicking active Pawn/Bard tile again stops after Step 1 (if safe)
-      if (state.pendingStep) {
-        if (key === state.pendingStep.tileKey && rules.canFinishPendingStep(state)) {
-          rules.finishPendingStep(state);
-          this._afterActionCleanup();
-          global.AudioSynth?.playConfirm?.();
-          return true;
-        }
-        return false;
-      }
-
-      // 6. Select friendly tile (or cycle pair/split mode if re-clicking same paired tile)
-      const cell = state.getCell(key);
+      // 3. Clicking a friendly piece selects it (deactivates target mode if active)
       if (cell?.piece && !cell.piece.tombStone && cell.piece.owner === cur.slotIdx) {
-        if (this.selectedKey === key && cell.bard) {
-          this.cycleMoveMode();
-        } else {
-          this.selectTile(key);
-          global.AudioSynth?.playClick?.();
-          global.PolyerisMenuAndHUD?.syncAll?.();
-        }
-        return true;
+        return this.selectAtCursor();
+      }
+
+      // 4. Empty tile click toggles Target mode as a shortcut (preserving any staged placement)
+      if (!cell || !cell.piece) {
+        return this.toggleTargetMode();
+      }
+
+      // Clicking elsewhere leaves white cursor there (useful in Target / hover inspection)
+      if (this.selectedKey && !this.stagedMove) {
+        this.clearSelection();
+      }
+      global.PolyerisMenuAndHUD?.syncAll?.();
+      return false;
+    }
+
+    /**
+     * Replays a compact remote Polyeris turn action from NetTurnLog through the full
+     * PolyerisTurnFX animation pipeline (path highlight, 1 tile/HB snaps, diagonal midpoints,
+     * 4-step layered Knight jumps, ripples, capture despawn, recruit spawn, and past-move trail).
+     */
+    playRemoteTurnAction(entry, onComplete = null) {
+      const state = global.PolyerisState;
+      const rules = global.PolyerisRules;
+      const fx = global.PolyerisTurnFX;
+      const act = entry?.action;
+      if (!state || !rules || !act) {
+        if (typeof onComplete === 'function') onComplete();
+        return false;
       }
 
       this.clearSelection();
-      global.PolyerisMenuAndHUD?.syncAll?.();
+      state._replayingRemoteTurn = true;
+      const finish = () => {
+        state._replayingRemoteTurn = false;
+        this.clearSelection();
+        this.invalidateBackground();
+        this.syncCheckLockState();
+        this.ensureValidCursor(true);
+        this.syncViewToActivePlayer(false);
+        global.PolyerisMenuAndHUD?.syncAll?.();
+        if (typeof onComplete === 'function') onComplete();
+      };
+
+      if (act.kind === 'move') {
+        const candidates = rules.getLegalMoves(act.fromKey, act.moveMode || 'single', state);
+        const move = candidates.find(m => m.toKey === act.toKey) || Object.assign({}, act);
+        const commitMove = () => {
+          rules.executeMove(move, state);
+          if (state.pendingPromotion) {
+            rules.executePromotion(act.promoType || null, null, state);
+          }
+          finish();
+        };
+        if (fx?.playMoveCommit) {
+          fx.playMoveCommit(move, commitMove);
+          return true;
+        }
+        commitMove();
+        return true;
+      }
+
+      if (act.kind === 'recruit' || act.kind === 'emergency_king') {
+        const commitRecruit = () => {
+          rules.executeRecruit(act.chosenType, act.tileKey, state);
+          finish();
+        };
+        if (fx?.playRecruitCommit) {
+          fx.playRecruitCommit(act, commitRecruit, { playFullSpawn: true });
+          return true;
+        }
+        commitRecruit();
+        return true;
+      }
+
+      if (act.kind === 'decline_rescue') {
+        rules.declineEmergencyRescue(state);
+        finish();
+        return true;
+      }
+
+      finish();
       return false;
     }
 
     _afterActionCleanup() {
       this.clearSelection();
       this.invalidateBackground();
+      this.syncCheckLockState();
+      this.ensureValidCursor(true);
       this.syncViewToActivePlayer(false);
       global.PolyerisMenuAndHUD?.syncAll?.();
-      global.PolyerisNPC?.scheduleIfNeeded?.();
+      if (global.PolyerisState?.pendingPromotion) {
+        global.PolyerisMenuAndHUD?.openPromotionChooser?.();
+      } else {
+        global.PolyerisNPC?.scheduleIfNeeded?.();
+      }
     }
 
     // ========================================================================
@@ -484,29 +1023,35 @@
 
       for (const tile of state.tiles.values()) {
         const { x, y } = math.hexToScreen(tile.q, tile.r, halfW, halfH, hexR);
-        const { fillCol, glowCol } = this._getTileColors(tile, state);
-        drawHex(x, y, fillCol, glowCol, tBgOp, tBorderOp);
+        // Background cache holds ONLY neutral 235-tile grid so Zone tiles can cross-fade smoothly
+        drawHex(x, y, 'rgba(15, 23, 42, 0.35)', 'rgba(56, 189, 248, 0.16)', tBgOp, tBorderOp);
       }
     }
 
-    _getTileColors(tile, state) {
-      let fillCol = 'rgba(15, 23, 42, 0.35)';
-      let glowCol = 'rgba(56, 189, 248, 0.16)';
-      if (tile.zoneIdx >= 0) {
-        const zInfo = state.zoneOwners[tile.zoneIdx];
-        if (zInfo && zInfo.state === 'active' && zInfo.ownerSlot !== null) {
-          const owner = state.getPlayer(zInfo.ownerSlot);
-          if (owner) {
-            const colHex = state.getColorHex(owner.colorKey);
-            fillCol = colHex;
-            glowCol = colHex;
-          }
-        } else if (zInfo && zInfo.state === 'eliminated') {
-          fillCol = '#b8d1f4';
-          glowCol = '#b8d1f4';
-        }
+    _getZoneTileColor(tile, state, math) {
+      if (!tile || tile.zoneIdx < 0) return null;
+      const zInfo = state.zoneOwners[tile.zoneIdx];
+      if (!zInfo) return null;
+      if (zInfo.state === 'active' && zInfo.ownerSlot !== null) {
+        const owner = state.getPlayer(zInfo.ownerSlot);
+        return owner ? state.getColorHex(owner.colorKey) : null;
       }
-      return { fillCol, glowCol };
+      if (zInfo.state === 'eliminated') {
+        // 5 interior center tiles retain eliminated owner's color; outer 13 turn Seek-Gray
+        if (math?.isEliminatedZoneCenterTile?.(tile)) {
+          if (zInfo.originalColorKey) return state.getColorHex(zInfo.originalColorKey);
+          const origOwner = state.getPlayer(zInfo.originalOwnerSlot ?? zInfo.ownerSlot);
+          if (origOwner) return state.getColorHex(origOwner.colorKey);
+        }
+        return '#b8d1f4';
+      }
+      return null;
+    }
+
+    _getTileColors(tile, state) {
+      const zCol = this._getZoneTileColor(tile, state, global.PolyerisBoardMath);
+      if (zCol) return { fillCol: zCol, glowCol: zCol };
+      return { fillCol: 'rgba(15, 23, 42, 0.35)', glowCol: 'rgba(56, 189, 248, 0.16)' };
     }
 
     _evalOvershootCurve(u) {
@@ -649,11 +1194,239 @@
       ctx.restore();
     }
 
+    _drawBezelHex(ctx, x, y, hr, colorHex, bgOp, borderOp, cState, bz, alphaScale = 1.0) {
+      if (alphaScale <= 0.001) return;
+      const tStepDec = cState.tileStepDecrement ?? 0.25;
+      const tSteps = cState.tileInnerSteps ?? 3;
+      const tStepThick = cState.tileStepThickness ?? 2.0;
+      const effBg = bgOp * alphaScale;
+      const effBorder = borderOp * alphaScale;
+      if (bz) {
+        const verts = UNIT_HEX_CORNERS.map(c => ({ x: x + hr * c.cos, y: y + hr * c.sin }));
+        bz.renderFrameBezel(ctx, verts, {
+          bgColor: colorHex,
+          bgOpacity: effBg,
+          strokeColor: colorHex,
+          strokeOpacity: effBorder,
+          innerHighlight: {
+            enabled: true, color: colorHex, steps: tSteps, stepThickness: tStepThick,
+            borderOpacity: effBorder, stepDecrement: tStepDec, zoom: this.zoom, drawBoundaryLine: false
+          }
+        });
+      } else {
+        this._drawHighlightHex(ctx, x, y, hr, colorHex, colorHex, effBg, effBorder, Math.max(1.5, 2.0 * this.zoom));
+      }
+    }
+
+    /**
+     * Renders two counter-rotating tile-sized white hexagon borders over eligible Rook Castling destinations.
+     */
+    _drawCastlingIndicators(ctx, proj, effR, cState, bz) {
+      if (!this.selectedKey || this.stagedMove || this.isInRecruitPlacementMode?.()) return;
+      if (this.highlightMode === 'target' && !this._inCheckLockActive) return;
+      if (!Array.isArray(this.legalMoves) || !this.legalMoves.some(m => m?.isCastling)) return;
+
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const h1Sec = global.H_TIMING?.BEAT_SEC ?? (Math.pow(12, 8) / 1420405751.768);
+      if (!this._castleAnimStartMs) this._castleAnimStartMs = now;
+      const ang = Math.max(0, (now - this._castleAnimStartMs) * 0.001) * ((24 * Math.PI / 180) / h1Sec);
+
+      for (let i = 0; i < this.legalMoves.length; i++) {
+        const m = this.legalMoves[i];
+        if (!m?.isCastling) continue;
+        const pt = proj(m.toKey);
+        if (!pt) continue;
+        for (const dir of [1, -1]) {
+          ctx.save();
+          ctx.translate(pt.x, pt.y);
+          ctx.rotate(dir * ang);
+          this._drawBezelHex(ctx, 0, 0, effR, '#ffffff', 0, 1.0, cState, bz, 1.0);
+          ctx.restore();
+        }
+      }
+    }
+
+    /**
+     * Renders the attached Pawn/Bard forward direction chevron using highlighted-tile bezel style.
+     * Outer 3 vertices form a regular (equilateral) triangle from connected tile-edge midpoints to
+     * front apex (-1.5R), while the 4th inner crotch is anchored at the tile's forward vertex (-R).
+     */
+    _drawForwardChevron(ctx, pieceX, pieceY, effR, homeZoneIdx, colorHex, cState, bz, math, alphaScale = 1.0) {
+      if (!math || alphaScale <= 0.001) return;
+      const pose = math.getForwardVertexPose(homeZoneIdx, effR, this.viewAngleRad);
+      const tBgOp = (cState.tileBgOpacity ?? 0.20) * alphaScale;
+      const tBorderOp = (cState.tileBorderOpacity ?? 0.60) * alphaScale;
+      const tStepDec = cState.tileStepDecrement ?? 0.25;
+      const tSteps = cState.tileInnerSteps ?? 3;
+      const tStepThick = cState.tileStepThickness ?? 2.0;
+
+      ctx.save();
+      ctx.translate(pieceX + pose.dx, pieceY + pose.dy);
+      ctx.rotate(pose.rotRad);
+      const verts = [
+        { x: 0,              y: pose.apexOffset },
+        { x: pose.halfBase,  y: pose.wingOffset },
+        { x: 0,              y: 0 },
+        { x: -pose.halfBase, y: pose.wingOffset }
+      ];
+      if (bz) {
+        bz.renderFrameBezel(ctx, verts, {
+          bgColor: colorHex,
+          bgOpacity: tBgOp,
+          strokeColor: colorHex,
+          strokeOpacity: tBorderOp,
+          innerHighlight: {
+            enabled: true, color: colorHex, steps: tSteps, stepThickness: tStepThick,
+            borderOpacity: tBorderOp, stepDecrement: tStepDec, zoom: this.zoom, drawBoundaryLine: false
+          }
+        });
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(verts[0].x, verts[0].y);
+        for (let i = 1; i < verts.length; i++) ctx.lineTo(verts[i].x, verts[i].y);
+        ctx.closePath();
+        ctx.fillStyle = colorHex;
+        ctx.globalAlpha = tBgOp;
+        ctx.fill();
+        ctx.strokeStyle = colorHex;
+        ctx.globalAlpha = tBorderOp;
+        ctx.lineWidth = Math.max(1.2, 1.8 * this.zoom);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    /**
+     * Draws an attached forward chevron if the rendered CheTo is a live Pawn, Bard, or paired Bard.
+     */
+    drawChetoForwardChevron(ctx, pieceX, pieceY, effR, pieceType, hasBard, isTombstoned, owner, state, cState, bz, math, alphaScale = 1.0) {
+      if (!owner || isTombstoned) return;
+      if (pieceType !== 'pawn' && pieceType !== 'bard' && !hasBard) return;
+      const colorHex = state ? state.getColorHex(owner.colorKey) : '#38bdf8';
+      this._drawForwardChevron(ctx, pieceX, pieceY, effR, owner.homeZone, colorHex, cState, bz, math, alphaScale);
+    }
+
+    /**
+     * Computes individual legal path highlights for:
+     *   - Staged move preview (paths originating from `stagedMove.toKey`), OR
+     *   - Selected CheTo (`legalMoves` from `selectedKey`), OR
+     *   - Any hovered non-tombstoned CheTo under `cursorKey` (friendly or opponent).
+     * All highlighted tiles (including opponent capture & en passant targets) use `ownerHex`.
+     * Returns Map<tileKey, { colorHex }>.
+     */
+    _computeHoverPathMap(state, rules) {
+      const out = new Map();
+      if (!state || !rules || this.isInRecruitPlacementMode()) return out;
+      // Normal Target mode hides hover, selected, and staged paths for clearer threat inspection
+      if (this.highlightMode === 'target' && !this._inCheckLockActive) return out;
+
+      let sourceOwnerSlot = null;
+      let movesToShow = null;
+
+      if (this.stagedMove) {
+        sourceOwnerSlot = this.stagedMove.ownerSlot;
+        movesToShow = this.stagedPreviewMoves || [];
+      } else if (this.selectedKey) {
+        const sc = state.getCell(this.selectedKey);
+        if (sc?.piece && !sc.piece.tombStone) {
+          sourceOwnerSlot = sc.piece.owner;
+          movesToShow = this.legalMoves || [];
+        }
+      } else if (this.cursorKey) {
+        const hc = state.getCell(this.cursorKey);
+        if (hc?.piece && !hc.piece.tombStone) {
+          sourceOwnerSlot = hc.piece.owner;
+          const legalModes = rules.getLegalMoveModes
+            ? rules.getLegalMoveModes(this.cursorKey, sourceOwnerSlot, state)
+            : rules.getAvailableMoveModes(this.cursorKey, sourceOwnerSlot, state);
+          const mode = legalModes.includes('pair') ? 'pair' : (legalModes[0] || 'single');
+          movesToShow = rules.getLegalMoves(this.cursorKey, mode, state);
+        }
+      }
+
+      if (sourceOwnerSlot === null || !movesToShow || !movesToShow.length) return out;
+      const owner = state.getPlayer(sourceOwnerSlot);
+      if (!owner) return out;
+      const ownerHex = state.getColorHex(owner.colorKey);
+      const strong = !!(this.stagedMove || this.selectedKey || (sourceOwnerSlot !== state.getCurrentSlot()));
+
+      for (let i = 0; i < movesToShow.length; i++) {
+        const m = movesToShow[i];
+        // Knight-type leaps (Knight, Witch leap, Mage leap) highlight only their legal destination
+        // on individual hover/select preview, while still snapping along the full 4-tile path on move.
+        const tilesToHighlight = m.isKnightLeap
+          ? [m.toKey]
+          : (rules.getMovePathTiles ? rules.getMovePathTiles(m, state).slice(1) : [m.toKey]);
+        for (let j = 0; j < tilesToHighlight.length; j++) {
+          const tk = tilesToHighlight[j];
+          if (!state.tiles.has(tk)) continue;
+          if (!out.has(tk)) {
+            out.set(tk, { colorHex: ownerHex, strong });
+          }
+        }
+      }
+      return out;
+    }
+
+    /**
+     * Computes Target Mode / Check Lock winning tile colors using exact overlap rules:
+     *   1. Occupied threatening CheTo tiles keep their own piece's highlight.
+     *   2. Knight path tiles overrule empty tiles against line/pawn paths (Knight vs Knight by turn order).
+     *   3. Line/step/pawn paths fill remaining empty tiles by turn order.
+     * When `excludeOwnerSlot` is set (Check Target mode), defender paths belonging to that slot are omitted.
+     */
+    _computeTargetTileColors(targetKey, state, rules, excludeOwnerSlot = null) {
+      const tileMap = new Map();
+      if (!targetKey || !state || !rules) return tileMap;
+      const rawThreats = rules.getTargetThreatsForTile ? rules.getTargetThreatsForTile(targetKey, state) : [];
+      const threats = (excludeOwnerSlot !== null && excludeOwnerSlot !== undefined)
+        ? rawThreats.filter(th => th.ownerSlot !== excludeOwnerSlot)
+        : rawThreats;
+      if (!threats.length) return tileMap;
+
+      // Pass 1: Lock each threatening CheTo's own occupied tile
+      for (let i = 0; i < threats.length; i++) {
+        const th = threats[i];
+        if (!tileMap.has(th.fromKey)) {
+          tileMap.set(th.fromKey, { colorHex: th.colorHex, lockedOccupied: true });
+        }
+      }
+
+      // Pass 2: Knight paths (ordered by turnOrderIdx -> first writer wins empty tiles)
+      for (let i = 0; i < threats.length; i++) {
+        const th = threats[i];
+        if (!th.isKnight) continue;
+        for (let j = 0; j < th.pathTiles.length; j++) {
+          const tk = th.pathTiles[j];
+          if (!state.tiles.has(tk)) continue;
+          if (!tileMap.has(tk)) {
+            tileMap.set(tk, { colorHex: th.colorHex, lockedOccupied: false });
+          }
+        }
+      }
+
+      // Pass 3: Line / step / Pawn paths (ordered by turnOrderIdx -> never overwrite occupied or Knight)
+      for (let i = 0; i < threats.length; i++) {
+        const th = threats[i];
+        if (th.isKnight) continue;
+        for (let j = 0; j < th.pathTiles.length; j++) {
+          const tk = th.pathTiles[j];
+          if (!state.tiles.has(tk)) continue;
+          if (!tileMap.has(tk)) {
+            tileMap.set(tk, { colorHex: th.colorHex, lockedOccupied: false });
+          }
+        }
+      }
+
+      return tileMap;
+    }
+
     renderInsideFrame(ctx, localOriginX = 0, localOriginY = 0, boardFrameNode = null) {
       const state = global.PolyerisState;
       const math = global.PolyerisBoardMath;
       const rules = global.PolyerisRules;
       const chetoRender = global.ChetoRenderer;
+      const turnFX = global.PolyerisTurnFX;
       if (!ctx || !state || !math) return;
 
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -673,10 +1446,21 @@
       this.panY += (this.targetPanY - this.panY) * lerp;
       cState.zoom = this.zoom; cState.panX = this.panX; cState.panY = this.panY;
 
-      // Smooth 60-degree pass-and-play board rotation
-      const angDelta = shortestAngleDelta(this.viewAngleRad, this.targetViewAngleRad);
-      if (Math.abs(angDelta) < 0.0015) this.viewAngleRad = this.targetViewAngleRad;
-      else this.viewAngleRad += angDelta * Math.min(1.0, 10.0 * dt);
+      // 8 H-Beat pass-and-play board rotation (any non-zero rotation completes in 8-HB)
+      if (this._rotAnim) {
+        this._rotAnim.elapsedSec += dt;
+        const u = Math.min(1.0, this._rotAnim.elapsedSec / Math.max(0.016, this._rotAnim.durationSec));
+        const eased = u < 0.5 ? (4 * u * u * u) : (1 - Math.pow(-2 * u + 2, 3) / 2);
+        this.viewAngleRad = this._rotAnim.startRad + this._rotAnim.deltaRad * eased;
+        if (u >= 1.0) {
+          this.viewAngleRad = this._rotAnim.targetRad;
+          this._rotAnim = null;
+          global.PolyerisMenuAndHUD?.syncAll?.();
+          global.PolyerisNPC?.scheduleIfNeeded?.();
+        }
+      } else {
+        this.viewAngleRad = this.targetViewAngleRad;
+      }
 
       this.originX = localOriginX + this.panX;
       this.originY = localOriginY + this.panY;
@@ -685,7 +1469,18 @@
       // Do not render board or CheTos before a match starts (unless a start/end animation is running)
       if (!state.gameStarted && !this.matchStartAnim && !this.matchEndAnim) return;
 
-      // 1. Animated Match Start / End Ring-Wave OR Cached 235-tile hexagram background
+      // Update check-lock, cursor validity, 3-HB highlight cross-fades & Phase 4 turn FX
+      if (state.gameStarted && !this.matchStartAnim && !this.matchEndAnim) {
+        this.syncCheckLockState();
+        this.ensureValidCursor(false);
+        this._updateCrossFades(dt);
+        turnFX?.update?.(dt);
+      }
+
+      const tBgOp = cState.tileBgOpacity ?? 0.20;
+      const tBorderOp = cState.tileBorderOpacity ?? 0.60;
+
+      // 1. Animated Match Start / End Ring-Wave OR Cached neutral 235-tile hexagram base
       const bz = global.HexBezelRenderer;
       if (this.matchStartAnim) {
         const anim = this.matchStartAnim;
@@ -712,9 +1507,7 @@
           }
         }
         if (anim.elapsed < anim.objectsFadeSec) {
-          // Objects fading out while cached background remains full strength
-          const zoneSig = state.zoneOwners.map(z => `${z.state}:${z.ownerSlot}`).join('|');
-          const bgKey = `${zoneSig}_${cState.tileBgOpacity ?? 0.2}_${cState.tileBorderOpacity ?? 0.6}`;
+          const bgKey = `neutral_${tBgOp}_${tBorderOp}`;
           if (this._bgKey !== bgKey || !this._bgCanvas) { this._buildBackgroundCache(state, math, cState, bz); this._bgKey = bgKey; }
           if (this._bgCanvas) {
             ctx.save(); ctx.translate(this.originX, this.originY); ctx.rotate(this.viewAngleRad); ctx.scale(this.zoom, this.zoom);
@@ -731,8 +1524,7 @@
           return;
         }
       } else {
-        const zoneSig = state.zoneOwners.map(z => `${z.state}:${z.ownerSlot}`).join('|');
-        const bgKey = `${zoneSig}_${cState.tileBgOpacity ?? 0.2}_${cState.tileBorderOpacity ?? 0.6}`;
+        const bgKey = `neutral_${tBgOp}_${tBorderOp}`;
         if (this._bgKey !== bgKey || !this._bgCanvas) {
           this._buildBackgroundCache(state, math, cState, bz);
           this._bgKey = bgKey;
@@ -751,6 +1543,8 @@
       if (objAlpha <= 0.001) return;
 
       const effR = Math.max(4, this.hexRadius - 1.5);
+      const backBgOp = Math.min(1.0, tBgOp + 0.20);
+      const backBorderOp = Math.min(1.0, tBorderOp + 0.20);
       const pulse = 0.55 + 0.35 * Math.sin(this._pulseTime);
       const proj = (key) => {
         const t = state.tiles.get(key);
@@ -760,61 +1554,142 @@
       ctx.save();
       if (objAlpha < 0.999) ctx.globalAlpha *= objAlpha;
 
-      // 2. Last move subtle trail
-      if (state.lastMove) {
-        const pFrom = proj(state.lastMove.fromKey);
-        const pTo = proj(state.lastMove.toKey);
-        if (pFrom) this._drawHighlightHex(ctx, pFrom.x, pFrom.y, effR, '#38bdf8', '#38bdf8', 0.08, 0.35, 1.5);
-        if (pTo) this._drawHighlightHex(ctx, pTo.x, pTo.y, effR, '#38bdf8', '#38bdf8', 0.14, 0.50, 1.8);
+      // Pre-compute individual hover / selected / staged path map (used for Zone overrule vs stack)
+      const hoverPathMap = this._computeHoverPathMap(state, rules);
+
+      // 2. Zone Tiles + Persistent Past-Move Trails (fade together at zoneAlpha)
+      const zoneAlpha = this.getZoneLayerAlpha();
+      if (zoneAlpha > 0.001) {
+        // 2a. Colored Zone tiles (active zones + eliminated 5 center tiles & 13 gray perimeter tiles)
+        for (const tile of state.tiles.values()) {
+          if (tile.zoneIdx < 0) continue;
+          const zCol = this._getZoneTileColor(tile, state, math);
+          if (!zCol) continue;
+          const hp = hoverPathMap.get(tile.key);
+          // Hover path of a DIFFERENT color overrules Zone tile; SAME color stacks opacity
+          if (hp && hp.colorHex.toLowerCase() !== zCol.toLowerCase()) continue;
+          const pt = proj(tile.key);
+          if (pt) this._drawBezelHex(ctx, pt.x, pt.y, effR, zCol, 0, tBorderOp, cState, bz, zoneAlpha);
+        }
+
+        // 2b. Persistent Past-Move Paths (more recent seq overlaps/overrules; fades with Zone tiles)
+        const pastEntries = Array.isArray(state.pastMovePaths) ? state.pastMovePaths.slice().sort((a, b) => (a.seq || 0) - (b.seq || 0)) : [];
+        if (pastEntries.length > 0) {
+          const pastTileMap = new Map();
+          for (let i = 0; i < pastEntries.length; i++) {
+            const ent = pastEntries[i];
+            if (!ent?.tiles) continue;
+            for (let j = 0; j < ent.tiles.length; j++) {
+              const tk = ent.tiles[j];
+              if (state.tiles.has(tk)) pastTileMap.set(tk, ent.colorHex);
+            }
+          }
+          pastTileMap.forEach((pCol, tk) => {
+            const hp = hoverPathMap.get(tk);
+            if (hp && hp.colorHex.toLowerCase() !== pCol.toLowerCase()) return;
+            const pt = proj(tk);
+            if (pt) this._drawBezelHex(ctx, pt.x, pt.y, effR, pCol, 0, tBorderOp, cState, bz, zoneAlpha);
+          });
+        }
       }
 
-      // 3. King-in-check hazard glow
-      for (let i = 0; i < state.players.length; i++) {
-        const p = state.players[i];
-        if (p.eliminated || !p.inCheck) continue;
-        const kKey = state.findKingTile(p.slotIdx);
-        const pk = kKey ? proj(kKey) : null;
-        if (pk) this._drawHighlightHex(ctx, pk.x, pk.y, effR, '#ff3333', '#ff3333', 0.22 * pulse, 0.95, 3.0);
+      // 3. 3-HB Multi-Layer Cross-Fade Highlights (Button 2 Threat Map & Button 4 Target / Check Lock)
+      const fadeLayers = this.getActiveFadeLayers();
+      for (let li = 0; li < fadeLayers.length; li++) {
+        const layer = fadeLayers[li];
+        if (!layer || layer.alpha <= 0.001) continue;
+
+        if (layer.kind === 'threat_map' && rules?.getPlayerThreatMap) {
+          const owner = state.getPlayer(layer.slotIdx);
+          if (!owner || owner.eliminated) continue;
+          const ownHex = state.getColorHex(owner.colorKey);
+          const tmap = rules.getPlayerThreatMap(layer.slotIdx, state);
+          tmap.empty.forEach((tk) => {
+            const pt = proj(tk);
+            if (pt) this._drawBezelHex(ctx, pt.x, pt.y, effR, ownHex, backBgOp, backBorderOp, cState, bz, layer.alpha);
+          });
+          tmap.friendly.forEach((tk) => {
+            const pt = proj(tk);
+            if (pt) this._drawBezelHex(ctx, pt.x, pt.y, effR, ownHex, backBgOp, backBorderOp, cState, bz, layer.alpha);
+          });
+          tmap.enemy.forEach((_oppSlot, tk) => {
+            const pt = proj(tk);
+            if (pt) this._drawBezelHex(ctx, pt.x, pt.y, effR, ownHex, backBgOp, backBorderOp, cState, bz, layer.alpha);
+          });
+        } else if (layer.kind === 'target') {
+          const isCheckLayer = (layer.slotIdx !== null && layer.slotIdx !== undefined);
+          const targetKey = this._inCheckLockActive
+            ? state.findKingTile(state.getCurrentSlot())
+            : this.cursorKey;
+          const targetMap = this._computeTargetTileColors(targetKey, state, rules, isCheckLayer ? layer.slotIdx : null);
+          targetMap.forEach((info, tk) => {
+            const pt = proj(tk);
+            if (pt) this._drawBezelHex(ctx, pt.x, pt.y, effR, info.colorHex, backBgOp, backBorderOp, cState, bz, layer.alpha);
+          });
+        }
       }
 
-      // 4. Active selection & legal move highlights
+      // 4. Individual Hover / Selected / Staged Paths (drawn ON TOP of Zone tiles & Check Target paths)
+      hoverPathMap.forEach((info, tk) => {
+        const pt = proj(tk);
+        if (pt) {
+          const pathBgOp = info.strong ? backBgOp : tBgOp;
+          const pathBorderOp = info.strong ? backBorderOp : tBorderOp;
+          this._drawBezelHex(ctx, pt.x, pt.y, effR, info.colorHex, pathBgOp, pathBorderOp, cState, bz, 1.0);
+        }
+      });
+
+      // Castling availability indicators (counter-rotating white hexagon borders when Rook selected)
+      this._drawCastlingIndicators(ctx, proj, effR, cState, bz);
+
+      // Selected origin subtle marker
       if (this.selectedKey) {
         const ps = proj(this.selectedKey);
-        if (ps) this._drawHighlightHex(ctx, ps.x, ps.y, effR, '#ffffff', '#ffffff', 0.14, 0.90, 2.5);
+        if (ps) this._drawHighlightHex(ctx, ps.x, ps.y, effR, '#ffffff', '#ffffff', 0.12, 0.78, Math.max(1.8, 2.2 * this.zoom));
       }
 
-      for (let i = 0; i < this.legalMoves.length; i++) {
-        const m = this.legalMoves[i];
-        const pt = proj(m.toKey);
-        if (!pt) continue;
-        if (m.isCapture) {
-          this._drawHighlightHex(ctx, pt.x, pt.y, effR, '#ff3333', '#ff3333', 0.24, 0.92, 2.6);
-        } else if (m.isJoin) {
-          this._drawHighlightHex(ctx, pt.x, pt.y, effR, '#ff9214', '#fff700', 0.22, 0.90, 2.4);
-        } else {
-          this._drawHighlightHex(ctx, pt.x, pt.y, effR, '#0abd0d', '#38bdf8', 0.16, 0.72, 2.0);
-        }
-      }
-
-      // 5. Home-zone placement highlights (Recruit / Emergency Queen Rescue)
-      let homeTargets = null;
-      const curSlot = state.getCurrentSlot();
-      if (state.pendingEmergencyRescue) {
-        homeTargets = state.pendingEmergencyRescue.validTiles;
-      } else if (state.pendingRecruit?.chosenType && rules) {
-        homeTargets = rules.getValidHomePlacementTiles(state.pendingRecruit.chosenType, curSlot, state);
-      }
-
+      // 5. Recruit / Emergency King valid home-zone placement tiles
+      const homeTargets = this.getActivePlacementTiles();
       if (homeTargets && homeTargets.length > 0) {
+        const curP = state.getCurrentPlayer();
+        const pCol = curP ? state.getColorHex(curP.colorKey) : '#fff700';
         for (let i = 0; i < homeTargets.length; i++) {
           const pt = proj(homeTargets[i]);
-          if (pt) this._drawHighlightHex(ctx, pt.x, pt.y, effR, '#fff700', '#fff700', 0.20 * pulse, 0.95, 2.6);
+          if (pt) this._drawBezelHex(ctx, pt.x, pt.y, effR, pCol, tBgOp * (0.9 + 0.35 * pulse), Math.min(1, tBorderOp * 1.35), cState, bz, 1.0);
         }
       }
 
-      // 6. Render all CheTos upright centered on their tiles (with NetTurnLog 3-HB fade)
+      // 6. White Tile Cursor (always highlighted white)
+      if (this.cursorKey && state.tiles.has(this.cursorKey)) {
+        const pc = proj(this.cursorKey);
+        if (pc) {
+          this._drawBezelHex(ctx, pc.x, pc.y, effR, '#ffffff', 0.18, 0.95, cState, bz, 1.0);
+          this._drawHighlightHex(ctx, pc.x, pc.y, effR, '#ffffff', '#ffffff', 0.0, 0.98, Math.max(2.0, 2.6 * this.zoom));
+        }
+      }
+
+      // 7. Phase 4 FX Under-CheTo Pass (active commit path highlight & ripples)
+      turnFX?.renderUnderChetos?.(ctx, this, state, math, cState, bz, effR);
+
+      // 8. Pawn / Bard Forward Direction Chevron Indicators (layered directly under CheTos)
       const tLog = global.NetTurnLog;
       if (tLog && tLog.gameId === 'polyeris' && tLog.active) tLog.update();
+      for (const [key, cell] of state.board.entries()) {
+        if (!cell || !cell.piece || cell.piece.tombStone) continue;
+        if (turnFX?.isTileHidden?.(key)) continue;
+        const tAlpha = (tLog && tLog.gameId === 'polyeris') ? tLog.getTileAlpha(key) : 1.0;
+        if (tAlpha <= 0.001) continue;
+        const origOv = turnFX?.getOriginOverride?.(key);
+        const effType = origOv ? origOv.pieceType : cell.piece.type;
+        const effBard = origOv ? !!origOv.bardMode : !!(cell.bard && !cell.bard.tombStone);
+        const owner = origOv?.owner || state.getPlayer(cell.piece.owner);
+        const pt = proj(key);
+        if (pt) {
+          this.drawChetoForwardChevron(ctx, pt.x, pt.y, effR, effType, effBard, false, owner, state, cState, bz, math, tAlpha);
+        }
+      }
+
+      // 9. Live Board CheTos (with NetTurnLog fade + Phase 4 stepping exclusions)
       if (chetoRender) {
         if (tLog && tLog.gameId === 'polyeris' && tLog.active && tLog.fadeOutItems?.length > 0) {
           const outAlpha = tLog.getOutAlpha();
@@ -827,10 +1702,19 @@
               const pt = proj(item.key);
               if (!pt) continue;
               const owner = state.getPlayer(item.piece.owner);
+              this.drawChetoForwardChevron(ctx, pt.x, pt.y, effR, item.piece.type, !!item.bard, !!item.piece.tombStone, owner, state, cState, bz, math, 1.0);
+            }
+            for (let i = 0; i < tLog.fadeOutItems.length; i++) {
+              const item = tLog.fadeOutItems[i];
+              if (!item?.piece) continue;
+              const pt = proj(item.key);
+              if (!pt) continue;
+              const owner = state.getPlayer(item.piece.owner);
               const override = {
                 activeBaseShape: owner?.shapeKey || 'triangle',
                 baseOrientation: owner?.orientation || 'pointy',
-                chetoColor: item.piece.tombStone ? 'tomb' : (owner?.colorKey || 'shift'),
+                chetoColor: owner?.colorKey || 'shift',
+                tombstoned: !!item.piece.tombStone,
                 bardMode: !!item.bard
               };
               chetoRender.renderCheto(ctx, pt.x, pt.y, effR, item.piece.type, override);
@@ -840,27 +1724,83 @@
         }
         for (const [key, cell] of state.board.entries()) {
           if (!cell || !cell.piece) continue;
+          if (turnFX?.isTileHidden?.(key)) continue;
           const tAlpha = (tLog && tLog.gameId === 'polyeris') ? tLog.getTileAlpha(key) : 1.0;
           if (tAlpha <= 0.001) continue;
           const pt = proj(key);
           if (!pt) continue;
-          const owner = state.getPlayer(cell.piece.owner);
+          const origOv = turnFX?.getOriginOverride?.(key);
+          const owner = origOv?.owner || state.getPlayer(cell.piece.owner);
+          const pType = origOv ? origOv.pieceType : cell.piece.type;
           const override = {
             activeBaseShape: owner?.shapeKey || 'triangle',
             baseOrientation: owner?.orientation || 'pointy',
-            chetoColor: cell.piece.tombStone ? 'tomb' : (owner?.colorKey || 'shift'),
-            bardMode: !!cell.bard
+            chetoColor: owner?.colorKey || 'shift',
+            tombstoned: origOv ? false : !!cell.piece.tombStone,
+            bardMode: origOv ? !!origOv.bardMode : !!cell.bard
           };
           if (tAlpha < 0.999) {
             ctx.save();
             ctx.globalAlpha *= tAlpha;
-            chetoRender.renderCheto(ctx, pt.x, pt.y, effR, cell.piece.type, override);
+            chetoRender.renderCheto(ctx, pt.x, pt.y, effR, pType, override);
             ctx.restore();
           } else {
-            chetoRender.renderCheto(ctx, pt.x, pt.y, effR, cell.piece.type, override);
+            chetoRender.renderCheto(ctx, pt.x, pt.y, effR, pType, override);
           }
         }
+
+        // 10. Ghost Copy for Staging Preview (hovering valid destination OR staged via Place OR Recruit placement)
+        const ghostSpecs = [];
+        const addMoveGhosts = (mv, fromKey) => {
+          const sc = state.getCell(fromKey);
+          const owner = state.getPlayer(mv?.ownerSlot);
+          if (!mv || !sc?.piece || !owner) return;
+          const pType = mv.moveMode === 'bard_only' ? 'bard' : sc.piece.type;
+          const hasBard = (mv.moveMode === 'pair' && !!sc.bard) || !!mv.isJoin;
+          ghostSpecs.push({ key: mv.toKey, pieceType: pType, bardMode: hasBard, owner });
+          if (mv.isCastling && mv.kingFromKey && mv.kingToKey) {
+            const kc = state.getCell(mv.kingFromKey);
+            if (kc?.piece) {
+              ghostSpecs.push({ key: mv.kingToKey, pieceType: 'king', bardMode: !!(kc.bard && !kc.bard.tombStone), owner });
+            }
+          }
+        };
+        if (this.stagedMove) {
+          addMoveGhosts(this.stagedMove, this.stagedMove.fromKey);
+        } else if (this.selectedKey && this.cursorKey) {
+          const mv = this.legalMoves.find(m => m.toKey === this.cursorKey);
+          if (mv) addMoveGhosts(mv, this.selectedKey);
+        } else if (this.isInRecruitPlacementMode()) {
+          const curP = state.getCurrentPlayer();
+          const placeKey = this.stagedRecruit?.tileKey || this.cursorKey;
+          const rType = this.stagedRecruit?.chosenType || (state.pendingEmergencyRescue ? 'king' : state.pendingRecruit?.chosenType);
+          if (curP && placeKey && rType && homeTargets?.includes(placeKey)) {
+            ghostSpecs.push({ key: placeKey, pieceType: rType, bardMode: false, owner: curP, isRecruit: true });
+          }
+        }
+
+        for (let gi = 0; gi < ghostSpecs.length; gi++) {
+          const gs = ghostSpecs[gi];
+          if (gs.isRecruit && (turnFX?.spawnPulse?.tileKey === gs.key || turnFX?.activeRecruit?.tileKey === gs.key)) continue;
+          const gp = proj(gs.key);
+          if (!gp) continue;
+          const gAlpha = gs.isRecruit ? (this.stagedRecruit ? 0.92 : 0.72) : 0.55;
+          this.drawChetoForwardChevron(ctx, gp.x, gp.y, effR, gs.pieceType, !!gs.bardMode, false, gs.owner, state, cState, bz, math, gAlpha);
+          ctx.save();
+          ctx.globalAlpha *= gAlpha;
+          chetoRender.renderCheto(ctx, gp.x, gp.y, effR, gs.pieceType, {
+            activeBaseShape: gs.owner.shapeKey || 'triangle',
+            baseOrientation: gs.owner.orientation || 'pointy',
+            chetoColor: gs.owner.colorKey || 'shift',
+            bardMode: !!gs.bardMode
+          });
+          ctx.restore();
+        }
       }
+
+      // 11. Phase 4 FX Over-CheTo Pass (Knight/stepping piece layered on top of other CheTos, spawn/despawn)
+      turnFX?.renderOverChetos?.(ctx, this, state, math, cState, bz, effR);
+
       ctx.restore();
     }
   }

@@ -255,75 +255,84 @@
         this.root.updateTransforms();
         const hudAlpha = Math.max(0, Math.min(1, this.hudFrameAlpha ?? 1.0));
         ctx.save();
-        if (baseAlpha < 0.999) ctx.globalAlpha *= baseAlpha;
+        try {
+          if (baseAlpha < 0.999) ctx.globalAlpha *= baseAlpha;
 
-        // --- LAYER 0: Render Board Frame (Underneath) ---
-        if (this.boardFrame && this.boardFrame.visible && hudAlpha > 0.001) {
-          ctx.save();
-          if (hudAlpha < 0.999) ctx.globalAlpha *= hudAlpha;
-          this.boardFrame.render(ctx);
-
-          // Render game board content inside board frame clipping aperture
-          if (typeof this.boardRenderDelegate === 'function' && (this.boardContentAlpha ?? 1.0) > 0.001) {
+          // --- LAYER 0: Render Board Frame (Underneath) ---
+          if (this.boardFrame && this.boardFrame.visible && hudAlpha > 0.001) {
             ctx.save();
-            if ((this.boardContentAlpha ?? 1.0) < 0.999) {
-              ctx.globalAlpha *= Math.max(0, this.boardContentAlpha);
-            }
-            const w = this.boardFrame.worldMatrix;
-            ctx.setTransform(w[0], w[1], w[2], w[3], w[4], w[5]);
+            try {
+              if (hudAlpha < 0.999) ctx.globalAlpha *= hudAlpha;
+              this.boardFrame.render(ctx);
 
-            // Clip to board frame polygon
-            const geom = global.HexFrameGeometry;
-            if (geom) {
-              geom.buildPath(ctx, this.boardFrame.getVertices());
-              ctx.clip();
-            }
+              // Render game board content inside board frame clipping aperture
+              if (typeof this.boardRenderDelegate === 'function' && (this.boardContentAlpha ?? 1.0) > 0.001) {
+                ctx.save();
+                try {
+                  if ((this.boardContentAlpha ?? 1.0) < 0.999) {
+                    ctx.globalAlpha *= Math.max(0, this.boardContentAlpha);
+                  }
+                  const w = this.boardFrame.worldMatrix;
+                  ctx.setTransform(w[0], w[1], w[2], w[3], w[4], w[5]);
 
-            this.boardRenderDelegate(ctx, 0, 0, this.boardFrame);
+                  // Clip to board frame polygon
+                  const geom = global.HexFrameGeometry;
+                  if (geom) {
+                    geom.buildPath(ctx, this.boardFrame.getVertices());
+                    ctx.clip();
+                  }
+
+                  this.boardRenderDelegate(ctx, 0, 0, this.boardFrame);
+                } finally {
+                  ctx.restore();
+                }
+              }
+            } finally {
+              ctx.restore();
+            }
+          }
+
+          // --- LAYER 0.5: Render Studio Overlay Frame (Between Board & Sidebars) ---
+          if (this.studioOverlay && this.studioOverlay.visible) {
+            this.studioOverlay.render(ctx);
+          }
+
+          // --- LAYER 1: Render Sidebars (On Top — covers horizontal apex points) ---
+          if (hudAlpha > 0.001) {
+            ctx.save();
+            if (hudAlpha < 0.999) ctx.globalAlpha *= hudAlpha;
+            if (this.leftSidebar && this.leftSidebar.visible) {
+              this.leftSidebar.render(ctx);
+            }
+            if (this.rightSidebar && this.rightSidebar.visible) {
+              this.rightSidebar.render(ctx);
+            }
             ctx.restore();
           }
+
+          // --- LAYER 1.2: Render Top & Bottom Stat Pods (Fade in/out with overlay transitions) ---
+          this._syncPodFade();
+          const showPods = this._podFadeAlpha > 0.001 && hudAlpha > 0.001;
+          if (this.topPod) {
+            this.topPod.visible = showPods;
+            this.topPod.alpha = this._podFadeAlpha * hudAlpha;
+          }
+          if (this.bottomPod) {
+            this.bottomPod.visible = showPods;
+            this.bottomPod.alpha = this._podFadeAlpha * hudAlpha;
+          }
+
+          if (showPods) {
+            if (this.topPod && this.topPod.visible) {
+              this.topPod.render(ctx);
+            }
+            if (this.bottomPod && this.bottomPod.visible) {
+              this.bottomPod.render(ctx);
+            }
+          }
+        } finally {
           ctx.restore();
         }
-
-        // --- LAYER 0.5: Render Studio Overlay Frame (Between Board & Sidebars) ---
-        if (this.studioOverlay && this.studioOverlay.visible) {
-          this.studioOverlay.render(ctx);
-        }
-
-        // --- LAYER 1: Render Sidebars (On Top — covers horizontal apex points) ---
-        if (hudAlpha > 0.001) {
-          ctx.save();
-          if (hudAlpha < 0.999) ctx.globalAlpha *= hudAlpha;
-          if (this.leftSidebar && this.leftSidebar.visible) {
-            this.leftSidebar.render(ctx);
-          }
-          if (this.rightSidebar && this.rightSidebar.visible) {
-            this.rightSidebar.render(ctx);
-          }
-          ctx.restore();
-        }
-
-        // --- LAYER 1.2: Render Top & Bottom Stat Pods (Fade in/out with overlay transitions) ---
-        this._syncPodFade();
-        const showPods = this._podFadeAlpha > 0.001 && hudAlpha > 0.001;
-        if (this.topPod) {
-          this.topPod.visible = showPods;
-          this.topPod.alpha = this._podFadeAlpha * hudAlpha;
-        }
-        if (this.bottomPod) {
-          this.bottomPod.visible = showPods;
-          this.bottomPod.alpha = this._podFadeAlpha * hudAlpha;
-        }
-
-        if (showPods) {
-          if (this.topPod && this.topPod.visible) {
-            this.topPod.render(ctx);
-          }
-          if (this.bottomPod && this.bottomPod.visible) {
-            this.bottomPod.render(ctx);
-          }
-        }
-        ctx.restore();
       } else {
         this._podFadeAlpha = 0;
         this._podsTargetHidden = true;

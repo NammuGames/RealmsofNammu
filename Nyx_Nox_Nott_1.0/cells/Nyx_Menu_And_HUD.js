@@ -612,6 +612,8 @@
       const dirs = { w: 'up', arrowup: 'up', s: 'down', arrowdown: 'down', a: 'left', arrowleft: 'left', d: 'right', arrowright: 'right' };
       this._keyHandler = (e) => {
         if (!this.engine || e.repeat) return;
+        const tgt = e.target;
+        if (tgt && (tgt.closest?.('#tuning-drawer, #metrics-drawer') || ['INPUT', 'TEXTAREA', 'SELECT'].includes(tgt.tagName))) return;
         const k = e.key?.toLowerCase();
         if (this._textPopup) {
           if (k === 'enter') { e.preventDefault(); this.confirmTextPopup?.(); }

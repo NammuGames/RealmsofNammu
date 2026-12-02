@@ -231,7 +231,8 @@
         el.style.removeProperty('right');
         el.style.removeProperty('bottom');
       }
-      if (!this.isPortrait) this._wantsLandscapeFullscreen = true;
+      const isCoarseMobile = global.matchMedia?.('(pointer: coarse)')?.matches || Math.min(this.cssWidth || 999, this.cssHeight || 999) <= 560;
+      if (!this.isPortrait && isCoarseMobile) this._wantsLandscapeFullscreen = true;
       queueMicrotask(() => this.syncViewport());
       setTimeout(() => this.syncViewport(), 120);
       setTimeout(() => this.syncViewport(), 340);

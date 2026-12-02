@@ -26,10 +26,19 @@
     { shapeKey: 'pentagon', orientation: 'flat' },
     { shapeKey: 'hexagon', orientation: 'pointy' },
     { shapeKey: 'hexagon', orientation: 'flat' },
-    { shapeKey: 'octagon', orientation: 'pointy' },
-    { shapeKey: 'octagon', orientation: 'flat' },
+    { shapeKey: 'octogram', orientation: 'pointy' },
+    { shapeKey: 'octogram', orientation: 'flat' },
     { shapeKey: 'circle', orientation: 'pointy' }
   ];
+  const DEFAULT_SLOT_SHAPES = [
+    { shapeKey: 'triangle', orientation: 'pointy' },
+    { shapeKey: 'square', orientation: 'flat' },
+    { shapeKey: 'pentagon', orientation: 'pointy' },
+    { shapeKey: 'hexagon', orientation: 'pointy' },
+    { shapeKey: 'octogram', orientation: 'pointy' },
+    { shapeKey: 'circle', orientation: 'pointy' }
+  ];
+  const normPolyShape = (k) => (k === 'octagon' ? 'octogram' : (k || 'triangle'));
 
   proto._canEditSeatProps = function(seat) {
     if (!seat || seat.active === false || this.isSavedReentryMode()) return false;
@@ -154,7 +163,8 @@
         const nextCol = cols[((cur >= 0 ? cur : 0) + step + cols.length) % cols.length];
         net?.customizeRoomSeat?.(idx, { colorKey: nextCol });
       } else if (mode === 'shape' && gid === 'polyeris') {
-        const cur = POLY_SHAPES.findIndex(s => s.shapeKey === seat.shapeKey && (s.shapeKey === 'circle' || s.orientation === seat.orientation));
+        const curKey = normPolyShape(seat.shapeKey);
+        const cur = POLY_SHAPES.findIndex(s => s.shapeKey === curKey && (s.shapeKey === 'circle' || s.orientation === seat.orientation));
         const nextS = POLY_SHAPES[((cur >= 0 ? cur : 0) + step + POLY_SHAPES.length) % POLY_SHAPES.length];
         net?.customizeRoomSeat?.(idx, { shapeKey: nextS.shapeKey, orientation: nextS.orientation });
       } else if (mode === 'level') {
@@ -191,8 +201,8 @@
           name: cname || `Player ${z + 1}`,
           customName: cname,
           colorKey: s?.colorKey || POLY_COLORS[z],
-          shapeKey: s?.shapeKey || POLY_SHAPES[z].shapeKey,
-          orientation: s?.orientation || POLY_SHAPES[z].orientation,
+          shapeKey: normPolyShape(s?.shapeKey || DEFAULT_SLOT_SHAPES[z].shapeKey),
+          orientation: s?.orientation || DEFAULT_SLOT_SHAPES[z].orientation,
           isNpc: !!(s && s.isNpc),
           npcLevel: s?.npcLevel || 3
         };
@@ -341,7 +351,12 @@
           }
         },
         onConfirm: () => this.confirmRoomTextPopup(),
-        onCancel: () => this.cancelRoomTextPopup()
+        onCancel: () => this.cancelRoomTextPopup(),
+        onKeyboardChange: () => {
+          const box = this.containerNode?.children?.find?.(c => c.id === 'room-txt-box');
+          if (box) global.NammuMobileInputBar?.applyPopupOffset?.(box, global.HexUIEngine);
+          global.BoardRenderer?.render?.();
+        }
       });
       return;
     }
@@ -459,6 +474,7 @@
     box.addChild(makeSub('room-txt-input',  77, 'rgba(28, 18, 8, 0.96)', '#ff9214', 8, 0.85, true));
     this.containerNode.addChild(scrim);
     this.containerNode.addChild(box);
+    global.NammuMobileInputBar?.applyPopupOffset?.(box, global.HexUIEngine);
 
     if (!tp.expanded && global.TweenOrchestrator?.expandFrame) {
       tp.expanded = true;

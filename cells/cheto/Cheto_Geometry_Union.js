@@ -143,12 +143,33 @@
 
   class ChetoGeometryUnionClass {
     /**
-     * Builds one of the 6 base player-shapes: triangle, square, pentagon, hexagon, octagon, circle.
+     * Builds one of the 6 base player-shapes: triangle, square, pentagon, hexagon, octogram, circle.
+     * Legacy 'octagon' automatically maps to 'octogram' (8-pointed {8/3} triangle-spike star).
      */
-    buildBasePolygon(shapeKey, orientation = 'pointy', radius = 80, cx = 0, cy = 0) {
-      const sidesMap = { triangle: 3, square: 4, pentagon: 5, hexagon: 6, octagon: 8, circle: BASE_CIRCLE_SEGMENTS };
-      const n = sidesMap[shapeKey] || 6;
-      const isCircle = shapeKey === 'circle';
+    buildBasePolygon(shapeKey, orientation = 'pointy', radius = 80, cx = 0, cy = 0, innerRatio = null) {
+      const key = (shapeKey === 'octagon') ? 'octogram' : shapeKey;
+      if (key === 'octogram') {
+        const points = 8;
+        const total = points * 2;
+        const ratio = Math.max(
+          0.20,
+          Math.min(0.92, Number(innerRatio ?? global.ChetoData?.config?.octogramInnerRatio ?? 0.45) || 0.45)
+        );
+        const startAngle = (orientation === 'flat')
+          ? (-Math.PI * 0.5 + Math.PI / points)
+          : (-Math.PI * 0.5);
+        const pts = [];
+        for (let i = 0; i < total; i++) {
+          const a = startAngle + (i * Math.PI) / points;
+          const r = (i % 2 === 0) ? radius : (radius * ratio);
+          pts.push({ x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r });
+        }
+        return ensurePositiveArea(pts);
+      }
+
+      const sidesMap = { triangle: 3, square: 4, pentagon: 5, hexagon: 6, circle: BASE_CIRCLE_SEGMENTS };
+      const n = sidesMap[key] || 6;
+      const isCircle = key === 'circle';
       const startAngle = (!isCircle && orientation === 'flat')
         ? (-Math.PI * 0.5 + Math.PI / n)
         : (-Math.PI * 0.5);

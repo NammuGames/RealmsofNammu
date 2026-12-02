@@ -30,7 +30,7 @@
       const st = global.PolyerisState;
       const rules = global.PolyerisRules;
       if (!st || !rules || !st.gameStarted || st.gameOver) return false;
-      if (global.PolyerisMenuAndHUD?.isOpen?.()) return false;
+      if (global.PolyerisMenuAndHUD?.isOpen?.() || global.PolyerisRenderer?.isRotating?.()) return false;
 
       const cur = st.getCurrentPlayer();
       if (!cur || cur.eliminated || !cur.isNpc) return false;
@@ -72,12 +72,16 @@
       const tgtTile = state.tiles.get(move.toKey);
       let score = 0;
 
-      // 1. Capture points (paired Cheto+Bard awards both)
+      // 1. Capture points (paired Cheto+Bard awards both; En Passant against paired enemy captures only the Bard)
       if (move.isCapture) {
         const capCell = move.isEnPassant ? state.getCell(move.epCaptureKey) : state.getCell(move.toKey);
         if (capCell?.piece) {
-          score += state.getPieceValue(capCell.piece.type) * 18;
-          if (capCell.bard) score += state.getPieceValue('bard') * 18;
+          if (move.isEnPassant && capCell.bard && !capCell.bard.tombStone) {
+            score += state.getPieceValue(capCell.bard.type) * 18;
+          } else {
+            score += state.getPieceValue(capCell.piece.type) * 18;
+            if (capCell.bard) score += state.getPieceValue('bard') * 18;
+          }
         }
       }
 
@@ -98,7 +102,8 @@
         if (dist <= 6) score += Math.max(0, 6 - dist) * 0.9;
       }
 
-      // 4. Bard join / split synergy
+      // 4. Castling & Bard join / split synergy
+      if (move.isCastling) score += 8.0;
       if (move.isJoin) {
         const tgtCell = state.getCell(move.toKey);
         const partnerType = move.pieceType === 'bard' ? tgtCell?.piece?.type : move.pieceType;
@@ -148,23 +153,35 @@
       const rules = global.PolyerisRules;
       const math = global.PolyerisBoardMath;
       const ren = global.PolyerisRenderer;
+      const fx = global.PolyerisTurnFX;
       if (!st || !rules || !math || st.gameOver || this._busy) return;
-      if (global.PolyerisMenuAndHUD?.isOpen?.()) return;
+      if (global.PolyerisMenuAndHUD?.isOpen?.() || fx?.isBusy?.() || ren?.isRotating?.()) return;
 
       const cur = st.getCurrentPlayer();
       if (!cur || cur.eliminated || !cur.isNpc) return;
 
       this._busy = true;
       const level = Math.max(1, Math.min(6, cur.npcLevel || 3));
+      let asyncFX = false;
 
       try {
-        // A. Emergency Checkmate Queen Rescue (always rescue if able!)
+        // A. Emergency Succession: Direct King Spawn (27 pts, un-threatened open home tiles only)
         if (st.pendingEmergencyRescue && st.pendingEmergencyRescue.ownerSlot === cur.slotIdx) {
           const tile = this._pickSafestHomeTile(st.pendingEmergencyRescue.validTiles, cur.slotIdx, st, rules);
           if (tile) {
-            rules.executeRecruit('queen', tile, st);
+            const spec = { ownerSlot: cur.slotIdx, chosenType: 'king', tileKey: tile, isEmergencyRescue: true };
+            if (fx?.playRecruitCommit) {
+              asyncFX = true;
+              fx.playRecruitCommit(spec, () => {
+                this._busy = false;
+                rules.executeRecruit('king', tile, st);
+                this._finishNpcAction(false);
+              }, { playFullSpawn: true });
+              return;
+            }
+            rules.executeRecruit('king', tile, st);
             global.AudioSynth?.playReward?.();
-            this._finishNpcAction(true);
+            this._finishNpcAction(false);
             return;
           }
           rules.declineEmergencyRescue(st);
@@ -182,40 +199,16 @@
           return;
         }
 
-        // C. Evaluate all legal moves
+        // C. Evaluate all legal moves & recruitment options (3x recruit costs)
         const moves = rules.getAllLegalMoves(cur.slotIdx, st);
-
-        // If on Step 2 of a Pawn/Bard move, compare best Step-2 move vs stopping after Step 1
-        if (st.pendingStep && st.pendingStep.ownerSlot === cur.slotIdx) {
-          const canStop = rules.canFinishPendingStep(st);
-          let bestMove = null;
-          let bestScore = canStop ? 4.0 : -Infinity; // Stopping safely has modest baseline value
-          for (let i = 0; i < moves.length; i++) {
-            const sc = this._scoreMove(moves[i], level, st, rules, math);
-            if (sc > bestScore) { bestScore = sc; bestMove = moves[i]; }
-          }
-          if (bestMove) {
-            const res = rules.executeMove(bestMove, st);
-            if (res.capturedPoints > 0) global.AudioSynth?.playDamage?.();
-            else global.AudioSynth?.playMove?.();
-          } else if (canStop) {
-            rules.finishPendingStep(st);
-            global.AudioSynth?.playConfirm?.();
-          }
-          this._finishNpcAction(true);
-          return;
-        }
-
-        // D. Evaluate Recruitment vs Board Moves
         const recruits = rules.getRecruitableTypes(cur.slotIdx, st);
         let bestRecruitType = null;
         let bestRecruitScore = -Infinity;
         if (recruits.length > 0 && (moves.length === 0 || level >= 2)) {
           const topType = [...recruits].sort((a, b) => st.getPieceValue(b) - st.getPieceValue(a))[0];
           const val = st.getPieceValue(topType);
-          // Strongly favor recruiting Queen/Witch/Mage/Rook/Lance when affordable
           bestRecruitType = topType;
-          bestRecruitScore = moves.length === 0 ? 999 : (val >= 5 ? 36 : (val >= 3 ? 20 : 8));
+          bestRecruitScore = moves.length === 0 ? 999 : (val >= 5 ? 40 : (val >= 3 ? 22 : 10));
         }
 
         const scored = moves.map(m => ({ move: m, score: this._scoreMove(m, level, st, rules, math) }));
@@ -228,6 +221,16 @@
           const tiles = rules.getValidHomePlacementTiles(bestRecruitType, cur.slotIdx, st);
           const placeKey = this._pickSafestHomeTile(tiles, cur.slotIdx, st, rules);
           if (placeKey) {
+            const spec = { ownerSlot: cur.slotIdx, chosenType: bestRecruitType, tileKey: placeKey, isEmergencyRescue: false };
+            if (fx?.playRecruitCommit) {
+              asyncFX = true;
+              fx.playRecruitCommit(spec, () => {
+                this._busy = false;
+                rules.executeRecruit(bestRecruitType, placeKey, st);
+                this._finishNpcAction(false);
+              }, { playFullSpawn: true });
+              return;
+            }
             rules.executeRecruit(bestRecruitType, placeKey, st);
             global.AudioSynth?.playConfirm?.();
             this._finishNpcAction(false);
@@ -236,15 +239,30 @@
         }
 
         if (chosenEntry) {
-          const res = rules.executeMove(chosenEntry.move, st);
-          if (res.migration) ren?.invalidateBackground?.();
-          if (res.capturedPoints > 0) global.AudioSynth?.playDamage?.();
-          else global.AudioSynth?.playMove?.();
-          this._finishNpcAction(res.status === 'pending_step2' || res.status === 'pending_promotion');
+          const mv = chosenEntry.move;
+          const commitMove = () => {
+            const res = rules.executeMove(mv, st);
+            if (res?.migration) ren?.invalidateBackground?.();
+            if (res?.status === 'pending_promotion' && st.pendingPromotion?.ownerSlot === cur.slotIdx) {
+              const sorted = [...st.pendingPromotion.options].sort((a, b) => st.getPieceValue(b) - st.getPieceValue(a));
+              rules.executePromotion(sorted[0], null, st);
+              global.AudioSynth?.playReward?.();
+            }
+            this._finishNpcAction(false);
+          };
+          if (fx?.playMoveCommit) {
+            asyncFX = true;
+            fx.playMoveCommit(mv, () => {
+              this._busy = false;
+              commitMove();
+            });
+            return;
+          }
+          commitMove();
           return;
         }
       } finally {
-        this._busy = false;
+        if (!asyncFX) this._busy = false;
       }
     }
 
@@ -252,6 +270,8 @@
       const ren = global.PolyerisRenderer;
       ren?.clearSelection?.();
       ren?.invalidateBackground?.();
+      ren?.syncCheckLockState?.();
+      ren?.ensureValidCursor?.(true);
       ren?.syncViewToActivePlayer?.(false);
       global.PolyerisMenuAndHUD?.syncAll?.();
       this.scheduleIfNeeded(fastFollowup ? 260 : 460);

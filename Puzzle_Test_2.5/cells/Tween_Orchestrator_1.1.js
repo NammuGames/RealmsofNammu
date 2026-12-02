@@ -21,8 +21,10 @@
     const viewW = global.HexUIEngine?.viewWidth || (typeof window !== 'undefined' ? window.innerWidth : 1920);
     const viewH = global.HexUIEngine?.viewHeight || (typeof window !== 'undefined' ? window.innerHeight : 911);
     const isSubFrame = containerNode.parent && containerNode.parent !== global.HexUIEngine?.root;
-    const targetX = options.targetX ?? (isSubFrame ? 0 : (viewW * 0.5 + (containerNode.offsetX || 0)));
-    const targetY = options.targetY ?? (isSubFrame ? 0 : (viewH * 0.5 + (containerNode.offsetY || 0)));
+    const baseTargetX = isSubFrame ? 0 : viewW * 0.5;
+    const baseTargetY = isSubFrame ? 0 : viewH * 0.5;
+    const targetX = options.targetX ?? (baseTargetX + (containerNode.offsetX || 0));
+    const targetY = options.targetY ?? baseTargetY;
     const inPlace = origin === 'self' || options.inPlace;
     const pm = containerNode.parent?.worldMatrix;
     const defScreenX = pm ? (pm[0] * targetX + pm[2] * targetY + pm[4]) : targetX;
@@ -67,7 +69,7 @@
       steps,
       onUpdate: (val) => {
         containerNode.position.x = val.x;
-        containerNode.position.y = val.y;
+        containerNode.position.y = (options.targetY !== undefined) ? val.y : (val.y + (containerNode.offsetY || 0) * val.alpha);
         containerNode.scale = val.scale;
         if (options.concurrentFade || options.syncParentFade) {
           containerNode.contentAlpha = val.alpha;
@@ -77,7 +79,7 @@
       },
       onComplete: () => {
         containerNode.position.x = targetX;
-        containerNode.position.y = targetY;
+        containerNode.position.y = (options.targetY !== undefined) ? targetY : (baseTargetY + (containerNode.offsetY || 0));
         containerNode.scale = targetScale;
         containerNode.alpha = 1.0;
         if (options.concurrentFade || options.syncParentFade) {
@@ -127,8 +129,10 @@
     const viewW = global.HexUIEngine?.viewWidth || (typeof window !== 'undefined' ? window.innerWidth : 1920);
     const viewH = global.HexUIEngine?.viewHeight || (typeof window !== 'undefined' ? window.innerHeight : 911);
     const isSubFrame = containerNode.parent && containerNode.parent !== global.HexUIEngine?.root;
-    const targetX = options.targetX ?? (isSubFrame ? 0 : (viewW * 0.5 + (containerNode.offsetX || 0)));
-    const targetY = options.targetY ?? (isSubFrame ? 0 : (viewH * 0.5 + (containerNode.offsetY || 0)));
+    const baseTargetX = isSubFrame ? 0 : viewW * 0.5;
+    const baseTargetY = isSubFrame ? 0 : viewH * 0.5;
+    const targetX = options.targetX ?? (baseTargetX + (containerNode.offsetX || 0));
+    const targetY = options.targetY ?? baseTargetY;
     const effectiveOrigin = (typeof options.getOrigin === 'function') ? options.getOrigin() : origin;
     const inPlace = effectiveOrigin === 'self' || options.inPlace;
     const pm = containerNode.parent?.worldMatrix;

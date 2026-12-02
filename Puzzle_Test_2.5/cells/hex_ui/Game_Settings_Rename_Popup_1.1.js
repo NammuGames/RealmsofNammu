@@ -110,6 +110,18 @@
     }
   };
 
+  proto._cycleRenameField = function() {
+    if (this.mode !== 'rename') return;
+    if (this.activeField === 'tag') this.finalizeTagInput();
+    this.activeField = (this.activeField === 'name') ? 'tag' : 'name';
+    if (this.activeField === 'tag' && this.rawTagBuffer === null) {
+      this.rawTagBuffer = String(parseInt(this.targetItem?.tagNumber || this.defaultNum, 10) || '');
+    }
+    this._focusMobileInput?.(true);
+    if (global.AudioSynth?.playClick) global.AudioSynth.playClick();
+    this.triggerRender();
+  };
+
   proto.bindKeyboard = function() {
     this.unbindKeyboard();
     this.keyHandler = (e) => {
@@ -148,13 +160,7 @@
 
       if (e.key === 'Tab') {
         e.preventDefault();
-        if (this.activeField === 'tag') this.finalizeTagInput();
-        this.activeField = (this.activeField === 'name') ? 'tag' : 'name';
-        if (this.activeField === 'tag' && this.rawTagBuffer === null) {
-          this.rawTagBuffer = String(parseInt(this.targetItem.tagNumber || this.defaultNum, 10) || '');
-        }
-        if (global.AudioSynth?.playClick) global.AudioSynth.playClick();
-        this.triggerRender();
+        this._cycleRenameField();
         return;
       }
 
@@ -170,9 +176,7 @@
         if (e.key === 'Backspace') {
           e.preventDefault();
           this.targetItem.name = (this.targetItem.name || '').slice(0, -1);
-          if (this._mobileInput && (this.mode === 'singleText' || this._isMobileInputDevice?.())) {
-            this._mobileInput.value = this.targetItem.name;
-          }
+          if (this._mobileInput) this._mobileInput.value = this.targetItem.name;
           if (global.AudioSynth?.playClick) global.AudioSynth.playClick();
           this.triggerRender();
         } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -183,9 +187,7 @@
             : (getWeightedLength(this.targetItem.name) + addW <= maxW);
           if (fits) {
             this.targetItem.name = (this.targetItem.name || '') + e.key;
-            if (this._mobileInput && (this.mode === 'singleText' || this._isMobileInputDevice?.())) {
-              this._mobileInput.value = this.targetItem.name;
-            }
+            if (this._mobileInput) this._mobileInput.value = this.targetItem.name;
             if (global.AudioSynth?.playClick) global.AudioSynth.playClick();
             this.triggerRender();
           }
@@ -292,6 +294,7 @@
           if (fieldKey === 'tag' && self.rawTagBuffer === null) {
             self.rawTagBuffer = String(parseInt(self.targetItem.tagNumber || self.defaultNum, 10) || '');
           }
+          self._focusMobileInput?.(true);
           if (global.AudioSynth?.playClick) global.AudioSynth.playClick();
           self.triggerRender();
         }
@@ -350,6 +353,7 @@
 
     this.frameNode = frame;
     frame.visible = true;
+    global.NammuMobileInputBar?.applyPopupOffset?.(frame);
     return frame;
   };
 

@@ -263,7 +263,11 @@
           }
         },
         onConfirm: () => this.confirmTextPopup(),
-        onCancel: () => this.cancelTextPopup()
+        onCancel: () => this.cancelTextPopup(),
+        onKeyboardChange: () => {
+          const box = this.containerNode?.children?.find?.(c => c.id === 'polyeris-txt-box');
+          if (box) global.NammuMobileInputBar?.applyPopupOffset?.(box, this.engine);
+        }
       });
       return;
     }
@@ -383,6 +387,7 @@
 
     this.containerNode.addChild(scrim);
     this.containerNode.addChild(box);
+    global.NammuMobileInputBar?.applyPopupOffset?.(box, this.engine);
     if (!tp.expanded && tp.originNode && global.TweenOrchestrator?.expandFrame) {
       tp.expanded = true;
       global.TweenOrchestrator.expandFrame(box, tp.originNode);
@@ -394,6 +399,7 @@
   // ========================================================================
   Proto._closeModalPopup = function() {
     this._modalKind = null;
+    this._promoIdx = 0;
     if (this._modalPopup && this.engine) {
       if (this.engine.studioOverlay === this._modalPopup) this.engine.setStudioOverlay(this.active ? this.containerNode : null);
       if (this._modalPopup.parent) this._modalPopup.parent.removeChild(this._modalPopup);
@@ -475,18 +481,135 @@
     this.engine.root?.updateTransforms?.();
   };
 
+  Proto.cyclePromotionOption = function(delta = 1) {
+    const opts = global.PolyerisState?.pendingPromotion?.options;
+    if (!Array.isArray(opts) || opts.length <= 1) return false;
+    this._promoIdx = ((this._promoIdx || 0) + delta + opts.length) % opts.length;
+    global.AudioSynth?.playClick?.();
+    return true;
+  };
+
+  Proto.confirmPromotionPopup = function() {
+    const st = global.PolyerisState, rules = global.PolyerisRules;
+    const opts = st?.pendingPromotion?.options;
+    if (!st?.pendingPromotion || !rules || !Array.isArray(opts) || !opts.length) return false;
+    const idx = Math.max(0, Math.min(opts.length - 1, this._promoIdx || 0));
+    const chosen = opts[idx];
+    this._closeModalPopup();
+    global.AudioSynth?.playConfirm?.();
+    rules.executePromotion(chosen, null, st);
+    global.PolyerisRenderer?._afterActionCleanup?.();
+    return true;
+  };
+
   Proto.openPromotionChooser = function() {
+    if (this._modalPopup && this._modalKind === 'promotion') return;
     const st = global.PolyerisState, rules = global.PolyerisRules, pp = st?.pendingPromotion, net = global.NetworkP2PManager;
-    if (!pp || !rules) return;
+    if (!pp || !rules || !Array.isArray(pp.options) || !pp.options.length || !this.engine || !global.HexNode || !global.HexTraits) return;
     if (net?.isConnected?.() && !net.isLocalPlayersTurn?.()) return;
-    const entries = pp.options.map(t => ({ type: t, label: t.charAt(0).toUpperCase() + t.slice(1), sub: 'In Place' }));
-    this._openPieceChoiceModal('promotion', 'Promote CheTo', entries, (chosen) => {
-      rules.executePromotion(chosen, null, st);
-      global.PolyerisRenderer?._afterActionCleanup?.();
-    }, () => { rules.executePromotion(null, null, st); global.PolyerisRenderer?._afterActionCleanup?.(); });
+
+    this._closeModalPopup();
+    const { HexNode, HexTraits } = global;
+    const cur = st.getCurrentPlayer();
+    const self = this;
+    const canCycle = pp.options.length > 1;
+    this._modalKind = 'promotion';
+    this._promoIdx = 0;
+
+    // Match Puzzle End-Turn Pop-Up location & geometry (0, 240; 690x200; apex 60; green single border)
+    const modal = new HexNode({
+      id: 'polyeris-promo-popup', position: { x: 0, y: 240 }, wBase: 690, hBase: 200, apex: 60, orientation: 'flat',
+      style: makeStyle('#10f000', 'rgba(5, 10, 20, 0.96)', false, 0.96)
+    });
+    modal.isCustomSized = true;
+    modal.offsetX = 0;
+    modal.offsetY = 240;
+    modal.addTrait(new HexTraits.ButtonTrait({
+      hoverGlowColor: '#ff9214', soundClick: false,
+      onClick: () => self.confirmPromotionPopup()
+    }));
+    modal.addTrait({
+      name: 'promo-txt',
+      render(ctx) {
+        ctx.save();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = `400 48px ${FONT_FAMILY()}`;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText('Promote?', 0, 4);
+        ctx.restore();
+      }
+    });
+
+    [-1, 1].forEach((dir) => {
+      const flank = new HexNode({
+        id: `polyeris-promo-flank-${dir < 0 ? 'left' : 'right'}`,
+        position: { x: dir * 195, y: 2 }, wBase: 140, hBase: 140, apex: 0, orientation: 'flat',
+        inert: !canCycle,
+        style: { bgColor: 'rgba(0,0,0,0)', bgOpacity: 0 }
+      });
+      if (canCycle) {
+        flank.addTrait(new HexTraits.ButtonTrait({
+          hoverOutline: false, hoverGlowColor: '#ff9214', soundClick: false,
+          onClick: () => self.cyclePromotionOption(dir)
+        }));
+      }
+      flank.addTrait({
+        name: `promo-flank-render-${dir < 0 ? 'l' : 'r'}`,
+        render(ctx) {
+          const opts = global.PolyerisState?.pendingPromotion?.options || pp.options;
+          const idx = Math.max(0, Math.min(opts.length - 1, self._promoIdx || 0));
+          const targetType = opts[idx];
+          if (canCycle) {
+            const bt = flank.getTrait?.('button');
+            const isHov = bt ? (bt.state === 'hovered' || bt.state === 'pressed') : false;
+            const ang = dir < 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
+            if (global.UIButtonSprites?.drawArrow) {
+              global.UIButtonSprites.drawArrow(ctx, dir * 8, 0, 118, ang, {
+                color: '#38bdf8',
+                sharpColor: isHov ? '#ff9214' : '#38bdf8',
+                isHovered: isHov,
+                isPressed: bt?.state === 'pressed'
+              });
+            } else {
+              ctx.save();
+              ctx.translate(dir * 8, 0);
+              ctx.rotate(ang);
+              ctx.beginPath();
+              ctx.moveTo(0, -34); ctx.lineTo(30, 18); ctx.lineTo(0, 0); ctx.lineTo(-30, 18); ctx.closePath();
+              ctx.strokeStyle = isHov ? '#ff9214' : '#38bdf8';
+              ctx.lineWidth = 2.5;
+              ctx.stroke();
+              ctx.restore();
+            }
+          }
+          if (global.ChetoRenderer && targetType) {
+            global.ChetoRenderer.renderCheto(ctx, 0, 0, 44, targetType, {
+              chetoColor: cur?.colorKey || 'shift',
+              bardMode: false,
+              omitBaseShape: true
+            });
+          }
+        }
+      });
+      modal.addChild(flank);
+    });
+
+    this._modalPopup = modal;
+    this.engine.setStudioOverlay?.(modal);
+    this.engine.root?.updateTransforms?.();
+    if (global.TweenOrchestrator?.expandFrame) {
+      global.TweenOrchestrator.expandFrame(modal, this.rightButtons?.[5] || modal);
+    }
+    global.AudioSynth?.playClick?.();
+    this.syncAll();
   };
 
   Proto.openRecruitChooser = function() {
+    if (global.PolyerisRecruitCanvas?.openRecruit) {
+      global.PolyerisRecruitCanvas.openRecruit();
+      return;
+    }
     const st = global.PolyerisState, rules = global.PolyerisRules, net = global.NetworkP2PManager;
     if (!st || !rules || st.gameOver) return;
     if (net?.isConnected?.() && !net.isLocalPlayersTurn?.()) { global.AudioSynth?.playCancel?.(); return; }
@@ -501,65 +624,16 @@
   };
 
   // ========================================================================
-  // 4. MATCH TOP & BOTTOM HUD PODS
+  // 4. MATCH TOP & BOTTOM HUD PODS (Removed per layout spec)
   // ========================================================================
   Proto._buildHudPods = function() {
-    if (!this.engine || !global.HexNode) return;
-    const { HexNode } = global;
-    this.topPod = new HexNode({ id: 'polyeris-top-pod', wBase: 620, hBase: 54, apex: 22, orientation: 'flat', inert: true, style: makeStyle('#38bdf8', '#000000', false, 0.82) });
-    this.topPod.addTrait({ name: 'polyeris-top-txt', render: (ctx) => this._renderTopPod(ctx) });
-    this.bottomPod = new HexNode({ id: 'polyeris-bot-pod', wBase: 640, hBase: 48, apex: 18, orientation: 'flat', inert: true, style: makeStyle('#10f000', '#000000', false, 0.80) });
-    this.bottomPod.addTrait({ name: 'polyeris-bot-txt', render: (ctx) => this._renderBottomPod(ctx) });
-    this.engine.setTopPod?.(this.topPod);
-    this.engine.setBottomPod?.(this.bottomPod);
-    this._layoutHudPods();
+    this.topPod = null;
+    this.bottomPod = null;
+    this.engine?.setTopPod?.(null);
+    this.engine?.setBottomPod?.(null);
   };
 
-  Proto._layoutHudPods = function() {
-    const e = this.engine; if (!e || !this.topPod || !this.bottomPod) return;
-    const w = e.viewWidth || global.innerWidth || 1280, h = e.viewHeight || global.innerHeight || 720, s = e.hudScale || 1.0;
-    this.topPod.position.x = w * 0.5; this.topPod.position.y = Math.round(34 * s);
-    this.topPod.setDimensions(Math.round(620 * s), Math.round(52 * s), Math.round(20 * s), 'flat');
-    this.bottomPod.position.x = w * 0.5; this.bottomPod.position.y = h - Math.round(32 * s);
-    this.bottomPod.setDimensions(Math.round(640 * s), Math.round(48 * s), Math.round(18 * s), 'flat');
-  };
-
-  Proto._renderTopPod = function(ctx) {
-    const st = global.PolyerisState, math = global.PolyerisBoardMath; if (!st) return;
-    const s = this.engine?.hudScale || 1.0;
-    ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.font = `400 ${Math.round(23 * s)}px ${FONT_FAMILY()}`;
-    if (st.gameOver) {
-      const msg = st.endReason === 'stalemate' ? 'Stalemate — Draw' : `Victory! ${st.getPlayer(st.winnerSlot)?.name || 'Player'}`;
-      this.topPod.style.innerHighlight.color = '#fff700';
-      ctx.fillStyle = '#fff700'; ctx.fillText(msg, 0, 1);
-    } else {
-      const p = st.getCurrentPlayer();
-      const col = p ? (p.inCheck ? '#ff3333' : st.getColorHex(p.colorKey)) : '#ffffff';
-      this.topPod.style.innerHighlight.color = col;
-      const zLbl = p ? (math?.ZONE_LABELS?.[p.homeZone] || `Zone ${p.homeZone + 1}`) : '';
-      const txt = p ? `Turn ${st.turnNumber} • ${p.name} (${zLbl})${p.inCheck ? ' [CHECK!]' : ''}` : 'Polyeris';
-      ctx.fillStyle = col; ctx.fillText(txt, 0, 1);
-    }
-    ctx.restore();
-  };
-
-  Proto._renderBottomPod = function(ctx) {
-    const st = global.PolyerisState; if (!st) return;
-    const s = this.engine?.hudScale || 1.0, p = st.getCurrentPlayer();
-    let msg = 'Click a CheTo to view moves';
-    if (st.gameOver) msg = 'Press Menu (M) to start a new match';
-    else if (st.pendingEmergencyRescue) msg = 'CHECKMATE! Click glowing home tile for Queen → King (12 pts)';
-    else if (st.pendingRecruit?.chosenType) msg = `Recruiting ${st.pendingRecruit.chosenType.toUpperCase()} — click glowing home tile`;
-    else if (st.pendingStep) msg = 'Step 2: Move again or Confirm to stop after Step 1';
-    else if (p?.isNpc) msg = `${p.name} (NPC Level ${p.npcLevel}) thinking...`;
-    const prefix = p ? `Pts: ${p.points}  •  ` : '';
-    ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.font = `400 ${Math.round(19 * s)}px ${FONT_FAMILY()}`;
-    ctx.fillStyle = st.gameOver ? '#4ade80' : '#cbd5e1';
-    ctx.fillText(`${prefix}${msg}`, 0, 1);
-    ctx.restore();
-  };
+  Proto._layoutHudPods = function() {};
 
   global.ROLL_CALL = global.ROLL_CALL || new Map();
   global.ROLL_CALL.set('Polyeris_Menu_Pods', global.PolyerisMenuAndHUD);

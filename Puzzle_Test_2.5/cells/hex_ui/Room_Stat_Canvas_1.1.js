@@ -36,7 +36,9 @@
     const isRoomLocked = !isReentry && !!net?.roomLocked;
     const isSearching = !isHost && !isReentry && !(net?.isConnected?.());
     const isOverLimit = this.isOverPlayerLimit();
-    const hasDupes = !isReentry && !!net?.hasDuplicateRoomColors?.(gid);
+    const hasDupeColors = !isReentry && !!net?.hasDuplicateRoomColors?.(gid);
+    const hasDupeShapes = !isReentry && !!net?.hasDuplicateRoomShapes?.(gid);
+    const hasDupes = hasDupeColors || hasDupeShapes;
 
     const frameCol = (isOverLimit || hasDupes) ? '#ff3333' : (isRoomLocked ? '#ff9214' : '#10f000');
     this.containerNode.style.innerHighlight.color = frameCol;
@@ -129,7 +131,11 @@
           subTxt = 'Too many players! Max 6 allowed';
           subCol = '#ff6b6b';
         } else if (hasDupes) {
-          subTxt = 'Duplicate colors — change colors before Confirm';
+          subTxt = (hasDupeColors && hasDupeShapes)
+            ? 'Duplicate colors & shapes — resolve before Confirm'
+            : (hasDupeShapes
+                ? 'Duplicate shapes — change shapes before Confirm'
+                : 'Duplicate colors — change colors before Confirm');
           subCol = '#ff6b6b';
         } else if (isRoomLocked) {
           mainTxt = `Room ${codeText}   •   LOCKED`;
@@ -179,10 +185,21 @@
     const rightTextY = spCfg.presetTagTextY ?? 2;
 
     const dupeColors = new Set();
+    const dupeShapes = new Set();
+    const normShape = (k) => (k === 'octagon' ? 'octogram' : (k || 'triangle'));
     if (gid !== 'puzzle' && !isReentry) {
-      const counts = new Map();
-      seats.forEach(s => { if (s?.active !== false && s.colorKey) counts.set(s.colorKey, (counts.get(s.colorKey) || 0) + 1); });
-      counts.forEach((v, k) => { if (v > 1) dupeColors.add(k); });
+      const cCounts = new Map();
+      const sCounts = new Map();
+      seats.forEach(s => {
+        if (s?.active === false) return;
+        if (s?.colorKey) cCounts.set(s.colorKey, (cCounts.get(s.colorKey) || 0) + 1);
+        if (gid === 'polyeris') {
+          const sk = normShape(s?.shapeKey);
+          sCounts.set(sk, (sCounts.get(sk) || 0) + 1);
+        }
+      });
+      cCounts.forEach((v, k) => { if (v > 1) dupeColors.add(k); });
+      sCounts.forEach((v, k) => { if (v > 1) dupeShapes.add(k); });
     }
 
     const selIdx = Math.max(0, Math.min(Math.max(0, seats.length - 1), this._selectedIdx || 0));
@@ -194,7 +211,7 @@
       const isSeatOnline = !isAct ? true : (!net || net.role === 'offline' || net.isSeatOnline(Math.max(0, (seat.playerNum || 1) - 1)));
       const isSelected = !isReentry && (idx === selIdx);
       const isPicked = isSelected && isHost && this._pickedUp;
-      const isDupe = isAct && dupeColors.has(seat.colorKey);
+      const isDupe = isAct && (dupeColors.has(seat.colorKey) || (gid === 'polyeris' && dupeShapes.has(normShape(seat.shapeKey))));
       const isRowOver = isOverLimit && idx >= 6;
 
       let podColor = isLocalSeat ? '#10f000' : '#3d6eff';

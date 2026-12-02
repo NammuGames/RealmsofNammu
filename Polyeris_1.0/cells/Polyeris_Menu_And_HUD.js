@@ -20,7 +20,29 @@
     };
   }
 
-  function makeSidebarBtn({ id, w, h, apex, scale = 1.09, ghost = false, hotkey = '', isRight = false, dir = null, getLabel, onClick }) {
+  function drawFlankingPlayerShape(ctx, cx, cy, radius, shapeKey, orientation, colorHex) {
+    const geom = global.ChetoGeometryUnion;
+    const chetoRen = global.ChetoRenderer;
+    if (!geom) return;
+    const pts = geom.buildBasePolygon(shapeKey || 'triangle', orientation || 'pointy', radius, 0, 0);
+    if (!pts || pts.length < 3) return;
+    const trace = (c) => geom.traceLoops(c, [pts]);
+    ctx.save();
+    ctx.translate(cx, cy);
+    trace(ctx);
+    ctx.fillStyle = '#000000';
+    ctx.fill();
+    if (chetoRen?._renderInwardSteps) {
+      chetoRen._renderInwardSteps(ctx, trace, colorHex || '#38bdf8', 3, Math.max(1.0, radius * 0.085), 0.30);
+    } else {
+      ctx.strokeStyle = colorHex || '#38bdf8';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function makeSidebarBtn({ id, w, h, apex, scale = 1.09, ghost = false, inert = false, hotkey = '', isRight = false, dir = null, getLabel, onClick }) {
     const { HexNode, HexTraits } = global;
     const cs = global.COSMOS_STATE || {};
     const fontSize = cs.sidebarBtnFontSize || 32, lineSpacing = cs.sidebarBtnLineSpacing || 36;
@@ -30,6 +52,7 @@
     node._isRight = !!isRight;
     node.scale = scale;
     if (ghost) { node.ghost = true; node.inert = true; return node; }
+    if (inert) node.inert = true;
 
     if (dir && global.UIButtonSprites?.createNavSpriteTrait) {
       node.addTrait(global.UIButtonSprites.createNavSpriteTrait({ type: 'arrow', dir, hotkey, isRightSidebar: !!isRight, titleColor: '#38bdf8' }));
@@ -56,18 +79,27 @@
           ctx.textBaseline = 'middle';
           if (Array.isArray(info.lines)) {
             const sz = info.size || fontSize;
-            ctx.font = `400 ${sz}px ${FONT_FAMILY()}`;
+            ctx.font = `700 ${sz}px ${FONT_FAMILY()}`;
             const ls = info.lineSpacing || lineSpacing;
-            const sy = -((info.lines.length - 1) * ls * 0.5);
+            const yOff = info.yOff || 0;
+            const sy = yOff - ((info.lines.length - 1) * ls * 0.5);
             info.lines.forEach((ln, i) => {
-              ctx.fillStyle = 'rgba(0, 0, 0, 0.75)'; ctx.fillText(ln, 1, sy + i * ls + 1);
-              ctx.fillStyle = info.color || '#ffffff'; ctx.fillText(ln, 0, sy + i * ls);
+              ctx.fillStyle = 'rgba(0, 0, 0, 0.75)'; ctx.fillText(ln, 1, sy + i * ls + 1, 184);
+              ctx.fillStyle = info.color || '#ffffff'; ctx.fillText(ln, 0, sy + i * ls, 184);
             });
+            if (info.flankShape) {
+              const row2Y = sy + ls;
+              const fx = info.flankX || 46;
+              const fr = info.flankR || 18;
+              drawFlankingPlayerShape(ctx, -fx, row2Y, fr, info.flankShape.shapeKey, info.flankShape.orientation, info.flankShape.colorHex);
+              drawFlankingPlayerShape(ctx,  fx, row2Y, fr, info.flankShape.shapeKey, info.flankShape.orientation, info.flankShape.colorHex);
+            }
           } else {
             const sz = info.size || fontSize;
-            ctx.font = `400 ${sz}px ${FONT_FAMILY()}`;
-            ctx.fillStyle = 'rgba(0, 0, 0, 0.75)'; ctx.fillText(info.text || '', 1, 1);
-            ctx.fillStyle = info.color || '#ffffff'; ctx.fillText(info.text || '', 0, 0);
+            const yOff = info.yOff || 0;
+            ctx.font = `700 ${sz}px ${FONT_FAMILY()}`;
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.75)'; ctx.fillText(info.text || '', 1, yOff + 1, 184);
+            ctx.fillStyle = info.color || '#ffffff'; ctx.fillText(info.text || '', 0, yOff, 184);
           }
           if (hotkey && global.UIButtonSprites?.drawCornerHotkey) {
             const st = node.getTrait('button')?.state;
@@ -77,10 +109,12 @@
         }
       });
     }
-    node.addTrait(new HexTraits.ButtonTrait({
-      hoverGlowColor: dir ? '#38bdf8' : '#ff9214', soundClick: !dir,
-      onClick: () => { if (!node.ghost && onClick) onClick(node); }
-    }));
+    if (!inert) {
+      node.addTrait(new HexTraits.ButtonTrait({
+        hoverGlowColor: dir ? '#38bdf8' : '#ff9214', soundClick: !dir,
+        onClick: () => { if (!node.ghost && onClick) onClick(node); }
+      }));
+    }
     return node;
   }
 
@@ -127,7 +161,8 @@
       this.engine = engine;
       this._stashExistingSidebars();
       this._ensureContainerNode();
-      this._buildHudPods();
+      this.engine.setTopPod?.(null);
+      this.engine.setBottomPod?.(null);
       this._bindHotkeys();
       global.MemoryCardManager?._applyPolyerisPresets?.();
       this.restoreSelectedMatchFromCache?.();
@@ -156,7 +191,7 @@
 
     isOpen() { return !!this.active; }
     isAnimating() { return !!(this.getActiveFrame()?.animating); }
-    isBlockingBoard() { return !!(this.active || this._hubConfirmOpen || this._textPopup || this._modalPopup); }
+    isBlockingBoard() { return !!(this.active || this._hubConfirmOpen || this._textPopup || this._modalPopup || global.PolyerisRecruitCanvas?.isOpen?.()); }
     getActiveFrame() { return this.history[this.history.length - 1]?.frame || this.containerNode; }
     getCurrentPageTitle() { return this.history[this.history.length - 1]?.title || ''; }
 
@@ -498,7 +533,7 @@
         return;
       }
 
-      if (st.getActiveRoster().length < 2 || st.hasDuplicateActiveColors()) {
+      if (st.getActiveRoster().length < 2 || (st.hasRosterConflicts ? st.hasRosterConflicts() : st.hasDuplicateActiveColors())) {
         global.AudioSynth?.playCancel?.();
         return;
       }
@@ -609,7 +644,8 @@
       eng.leftSidebar.children = []; eng.rightSidebar.children = [];
       this.leftButtons = []; this.rightButtons = [];
 
-      const mk = (id, hk, isRight, getLabel, onClick, dir = null) => makeSidebarBtn({ id, w, h, apex, scale: k, hotkey: hk, isRight, dir, getLabel, onClick });
+      const mk = (id, hk, isRight, getLabel, onClick, dir = null, inert = false) =>
+        makeSidebarBtn({ id, w, h, apex, scale: k, hotkey: hk, isRight, dir, inert, getLabel, onClick });
       const mkGhost = (id) => makeSidebarBtn({ id, w, h, apex, scale: k, ghost: true });
 
       // LEFT SIDEBAR — Puzzle Default Layout: Return, Up, Down, Left, Right, Menu
@@ -632,7 +668,7 @@
           const info = global.RoomStatCanvas?.getButtonStatesForSidebar?.().rightBtns?.[idx] || { text: '' };
           return {
             text: (info.ghost && idx < 5) ? '' : info.text,
-            size: (idx === 3 || idx === 5) ? 26 : 32,
+            yOff: idx >= 2 ? 3 : 0,
             borderColor: (idx < 5 && info.active) ? '#ff9214' : '#10f000',
             isDouble: !!info.active
           };
@@ -649,46 +685,163 @@
         this.rightButtons = [
           mk('pr-shape', '', true, () => ({ text: 'Shape', borderColor: self._rosterEditMode === 'shape' ? '#ff9214' : '#10f000', isDouble: self._rosterEditMode === 'shape' }), () => self.onLocalPlayerButton('shape')),
           mk('pr-color', '', true, () => ({ text: 'Color', borderColor: self._rosterEditMode === 'color' ? '#ff9214' : '#10f000', isDouble: self._rosterEditMode === 'color' }), () => self.onLocalPlayerButton('color')),
-          mk('pr-level', '', true, () => ({ text: 'Level', borderColor: self._rosterEditMode === 'level' ? '#ff9214' : '#10f000', isDouble: self._rosterEditMode === 'level' }), () => self.onLocalPlayerButton('level')),
+          mk('pr-level', '', true, () => ({ text: 'Level', yOff: 3, borderColor: self._rosterEditMode === 'level' ? '#ff9214' : '#10f000', isDouble: self._rosterEditMode === 'level' }), () => self.onLocalPlayerButton('level')),
           mk('pr-act',   '', true, () => {
             const slot = global.PolyerisState?.roster?.[self._rosterSelectedIdx];
-            return { text: slot?.active ? 'Remove' : 'Activate', size: 26 };
+            return { text: slot?.active ? 'Remove' : 'Activate', yOff: 3 };
           }, () => self.onLocalPlayerButton('toggle_active')),
           mk('pr-sel',   '', true, () => ({
             text: self._rosterPickedUp ? 'Place' : 'Select',
+            yOff: 3,
             borderColor: self._rosterPickedUp ? '#ff9214' : '#10f000',
             isDouble: self._rosterPickedUp
           }), () => self.onLocalPlayerButton('select_place')),
-          mk('pr-ok', 'ENT', true, () => ({ text: 'Confirm', size: 28 }), () => self.handleSidebarConfirm())
+          mk('pr-ok', 'ENT', true, () => ({ text: 'Confirm', yOff: 3 }), () => self.handleSidebarConfirm())
         ];
       } else if (mode === 'menu') {
         this.rightButtons = [
           mkGhost('pr-g0'), mkGhost('pr-g1'), mkGhost('pr-g2'), mkGhost('pr-g3'), mkGhost('pr-g4'),
-          mk('pr-ok', 'ENT', true, () => ({ text: 'Confirm', size: 28 }), () => self.handleSidebarConfirm())
+          mk('pr-ok', 'ENT', true, () => ({ text: 'Confirm', yOff: 3 }), () => self.handleSidebarConfirm())
         ];
       } else {
-        // In-Match Right Sidebar
+        // In-Match 6-Slot Right Sidebar:
+        // 1. Turn / P# (flanked by active player's CheTo shape)
+        // 2. P# Cap: / <pts> (flanked by inspected player's CheTo shape; Threat Map / Score Cycler)
+        // 3. Recruit (always clickable on turn; opens 3x3 Recruit Canvas & Bard Rules)
+        // 4. Target / Check / Dynamic Paired Bard (Both / Bard / Piece)
+        // 5. Select / Place (SPC)
+        // 6. End Turn / Confirm / Next (ENT)
+        const getPOrdinal = (slotIdx) => {
+          const order = global.PolyerisState?.turnOrder || [];
+          const idx = order.indexOf(slotIdx);
+          return idx >= 0 ? (idx + 1) : ((slotIdx || 0) + 1);
+        };
+        const getFlank = (p) => {
+          if (!p) return null;
+          const st = global.PolyerisState;
+          return {
+            shapeKey: p.shapeKey || 'triangle',
+            orientation: p.orientation || 'pointy',
+            colorHex: st ? st.getColorHex(p.colorKey) : '#38bdf8'
+          };
+        };
+
         this.rightButtons = [
-          mk('pr-mode', '', true, () => {
+          // Slot 1: Turn / P#
+          mk('pr-turn', '', true, () => {
+            const st = global.PolyerisState;
+            const cur = st?.getCurrentPlayer?.();
+            const pNum = cur ? getPOrdinal(cur.slotIdx) : 1;
+            return { lines: ['Turn', `P${pNum}`], yOff: 3, flankShape: getFlank(cur) };
+          }, null, null, true),
+
+          // Slot 2: P# Cap: / <pts> (Threat Map activator & cycler)
+          mk('pr-cap', '', true, () => {
+            const st = global.PolyerisState, ren = global.PolyerisRenderer;
+            const slot = ren?.getInspectedCapSlot ? ren.getInspectedCapSlot() : (st?.getCurrentSlot?.() || 0);
+            const p = st?.getPlayer?.(slot) || st?.getCurrentPlayer?.();
+            const pNum = p ? getPOrdinal(p.slotIdx) : 1;
+            const isThreatOn = !!(ren && ren.highlightMode === 'threat_map' && !ren.isInCheckLock?.());
+            return {
+              lines: [`P${pNum} Cap:`, String(p?.points || 0)],
+              yOff: 3,
+              flankShape: getFlank(p),
+              borderColor: isThreatOn ? '#ff9214' : '#10f000',
+              isDouble: isThreatOn
+            };
+          }, () => {
+            if (global.PolyerisRecruitCanvas?.isOpen?.() || global.PolyerisRenderer?.isRotating?.()) return;
+            global.PolyerisRenderer?.activateOrCycleThreatMap?.();
+          }),
+
+          // Slot 3: Recruit
+          mk('pr-rec', '', true, () => {
+            const recOpen = !!(global.PolyerisRecruitCanvas?.isOpen?.() || global.PolyerisState?.pendingRecruit?.chosenType);
+            return {
+              text: 'Recruit', yOff: 3,
+              borderColor: recOpen ? '#ff9214' : '#10f000',
+              isDouble: recOpen
+            };
+          }, () => {
+            if (global.PolyerisRecruitCanvas?.isOpen?.() || global.PolyerisRenderer?.isRotating?.()) return;
+            global.PolyerisRenderer?.deactivateSpecialHighlightMode?.();
+            self.openRecruitChooser();
+          }),
+
+          // Slot 4: Target / Check / Dynamic Paired Bard (Both / Bard / Piece)
+          mk('pr-target', '', true, () => {
             const r = global.PolyerisRenderer, st = global.PolyerisState;
-            const cell = r?.selectedKey ? st?.getCell(r.selectedKey) : null;
-            if (!cell?.bard) return { lines: ['Pair', 'Split'], size: 24, lineSpacing: 28 };
-            const map = { pair: ['Move', 'Together'], piece_only: ['Move', 'Piece'], bard_only: ['Move', 'Bard'] };
-            return { lines: map[r.selectedMoveMode] || ['Pair'], size: 22, lineSpacing: 26, color: '#fff700', borderColor: '#ff9214', isDouble: true };
-          }, () => global.PolyerisRenderer?.cycleMoveMode?.()),
-          mk('pr-rec', '', true, () => ({ text: 'Recruit', size: 26 }), () => self.openRecruitChooser()),
-          mk('pr-cam', '', true, () => ({ lines: ['Reset', 'View'], size: 26, lineSpacing: 28 }), () => global.PolyerisRenderer?.resetCamera?.()),
-          mkGhost('pr-g3'), mkGhost('pr-g4'),
+            const cell = (r?.selectedKey && !r?.stagedMove) ? st?.getCell?.(r.selectedKey) : null;
+            if (cell?.bard && !cell.bard.tombStone) {
+              const labels = { pair: 'Both', bard_only: 'Bard', piece_only: 'Piece' };
+              return {
+                text: labels[r.selectedMoveMode] || 'Both',
+                yOff: 3, color: '#fff700', borderColor: '#ff9214', isDouble: true
+              };
+            }
+            if (r?.isInCheckLock?.()) {
+              return { text: 'Check', yOff: 3, color: '#ff6b6b', borderColor: '#ff3333', isDouble: true };
+            }
+            const isTgt = !!(r && r.highlightMode === 'target');
+            return {
+              text: 'Target', yOff: 3,
+              borderColor: isTgt ? '#ff9214' : '#10f000',
+              isDouble: isTgt
+            };
+          }, () => {
+            const r = global.PolyerisRenderer, st = global.PolyerisState;
+            if (r?.isRotating?.()) return;
+            const cell = (r?.selectedKey && !r?.stagedMove) ? st?.getCell?.(r.selectedKey) : null;
+            if (cell?.bard && !cell.bard.tombStone) {
+              r.cycleMoveMode();
+            } else {
+              r?.toggleTargetMode?.();
+            }
+          }),
+
+          // Slot 5: Select <-> Place (SPC)
+          mk('pr-sel', 'SPC', true, () => {
+            const r = global.PolyerisRenderer;
+            const canToggleJoint = !!(r?.stagedMove?.altStep1Key && r.cursorKey === r.stagedMove.toKey);
+            const inPlace = !!(r && (((r.selectedKey && !r.stagedMove) || canToggleJoint) || (r.isInRecruitPlacementMode?.() && !r.stagedRecruit)));
+            const isValidPlace = inPlace && (
+              canToggleJoint ||
+              (r.isInRecruitPlacementMode?.()
+                ? !!(r.getActivePlacementTiles?.()?.includes(r.cursorKey))
+                : !!(r.legalMoves?.some(m => m.toKey === r.cursorKey)))
+            );
+            return {
+              text: inPlace ? 'Place' : 'Select',
+              yOff: 3,
+              borderColor: isValidPlace ? '#ff9214' : '#10f000',
+              isDouble: isValidPlace
+            };
+          }, () => {
+            const r = global.PolyerisRenderer;
+            if (!r) return;
+            const canToggleJoint = !!(r.stagedMove?.altStep1Key && r.cursorKey === r.stagedMove.toKey);
+            if ((r.selectedKey && !r.stagedMove) || canToggleJoint || r.isInRecruitPlacementMode?.()) {
+              r.placeAtCursor();
+            } else {
+              r.selectAtCursor();
+            }
+          }),
+
+          // Slot 6: End Turn / Confirm / Next (ENT)
           mk('pr-end', 'ENT', true, () => {
             const tl = global.NetTurnLog;
             if (tl && tl.gameId === 'polyeris' && (tl.hasPendingEntries() || tl.active)) {
-              return { text: tl.active ? 'Skip / Next' : 'Next', size: tl.active ? 22 : 28, color: '#fff700', borderColor: '#ff9214', isDouble: true };
+              return { text: tl.active ? 'Skip / Next' : 'Next', yOff: 3, color: '#fff700', borderColor: '#ff9214', isDouble: true };
             }
+            if (global.PolyerisRecruitCanvas?.isOpen?.() || global.PolyerisState?.pendingPromotion) {
+              return { text: 'Confirm', yOff: 3, borderColor: '#10f000', isDouble: false };
+            }
+            const ready = !!global.PolyerisRenderer?.hasStagedAction?.();
             return {
-              lines: global.PolyerisState?.pendingStep ? ['Stop', 'Step 1'] : null,
-              text: global.PolyerisState?.pendingStep ? '' : 'Confirm',
-              size: global.PolyerisState?.pendingStep ? 26 : 28,
-              lineSpacing: 28
+              lines: ['End', 'Turn'],
+              yOff: 3,
+              borderColor: ready ? '#ff9214' : '#10f000',
+              isDouble: ready
             };
           }, () => self.handleSidebarConfirm())
         ];
@@ -704,6 +857,15 @@
     }
 
     handleNavArrow(dir) {
+      if (this._modalKind === 'promotion' && global.PolyerisState?.pendingPromotion) {
+        if (dir === 'left') this.cyclePromotionOption?.(-1);
+        else if (dir === 'right') this.cyclePromotionOption?.(1);
+        return;
+      }
+      if (global.PolyerisRecruitCanvas?.isOpen?.()) {
+        global.PolyerisRecruitCanvas.onArrow(dir);
+        return;
+      }
       if (global.RoomStatCanvas?.isOpen?.()) {
         global.RoomStatCanvas.onArrow(dir);
         return;
@@ -717,19 +879,16 @@
         else if (dir === 'down') this.listTrait.scrollBy(-166, false);
         return;
       }
-      // In-match pan camera gently with arrows
-      if (!this.active && global.COSMOS_STATE) {
-        const step = 80;
-        if (dir === 'up') global.COSMOS_STATE.targetPanY = (global.COSMOS_STATE.targetPanY || 0) + step;
-        else if (dir === 'down') global.COSMOS_STATE.targetPanY = (global.COSMOS_STATE.targetPanY || 0) - step;
-        else if (dir === 'left') global.COSMOS_STATE.targetPanX = (global.COSMOS_STATE.targetPanX || 0) + step;
-        else if (dir === 'right') global.COSMOS_STATE.targetPanX = (global.COSMOS_STATE.targetPanX || 0) - step;
+      // In-match arrows move the white tile cursor (skipping invalid tiles during Recruit Zone placement)
+      if (!this.active && global.PolyerisRenderer?.moveCursor) {
+        global.PolyerisRenderer.moveCursor(dir);
       }
     }
 
     handleSidebarReturn() {
       if (this._textPopup) { this.cancelTextPopup?.(); return; }
       if (this._hubConfirmOpen) { this.closeReturnToHubPopup?.(); return; }
+      if (global.PolyerisRecruitCanvas?.isOpen?.()) { global.PolyerisRecruitCanvas.onReturn(); return; }
       if (global.RoomStatCanvas?.isOpen?.()) { global.RoomStatCanvas.onReturnPressed(); return; }
       if (!this.active) { this.handleMatchCancel(); return; }
       if (this.mode === 'pause') { this.closeSetupMenu(); return; }
@@ -746,8 +905,13 @@
     handleSidebarConfirm() {
       if (this._textPopup) { this.confirmTextPopup?.(); return; }
       if (this._hubConfirmOpen) { global.HubGameLoader?.unloadCurrentGame?.(); return; }
+      if (global.PolyerisRecruitCanvas?.isOpen?.()) { global.PolyerisRecruitCanvas.confirmCurrentSlot(); return; }
       if (global.RoomStatCanvas?.isOpen?.()) { global.RoomStatCanvas.onConfirmPressed(); return; }
       if (!this.active) {
+        if (this._modalKind === 'promotion' && global.PolyerisState?.pendingPromotion) {
+          this.confirmPromotionPopup?.();
+          return;
+        }
         const tl = global.NetTurnLog;
         if (tl && tl.gameId === 'polyeris' && (tl.hasPendingEntries() || tl.active)) {
           tl.advanceOrSkip();
@@ -756,7 +920,12 @@
         }
         const net = global.NetworkP2PManager;
         if (net?.isConnected?.() && !net.isLocalPlayersTurn?.()) { global.AudioSynth?.playCancel?.(); return; }
+        if (global.PolyerisRenderer?.isRotating?.() || global.PolyerisTurnFX?.isBusy?.()) return;
         const st = global.PolyerisState, rules = global.PolyerisRules;
+        if (global.PolyerisRenderer?.hasStagedAction?.()) {
+          global.PolyerisRenderer.commitStagedTurn();
+          return;
+        }
         if (st?.pendingStep && rules?.canFinishPendingStep?.(st)) {
           rules.finishPendingStep(st);
           global.PolyerisRenderer?._afterActionCleanup?.();
@@ -766,7 +935,10 @@
       }
       if (this.mode === 'pause') { this.closeSetupMenu(); return; }
       if (this.getCurrentPageTitle() === 'Local Players') {
-        if (!this.isMatchReadOnly?.() && global.PolyerisState?.hasDuplicateActiveColors?.()) { global.AudioSynth?.playCancel?.(); return; }
+        const hasConf = global.PolyerisState?.hasRosterConflicts
+          ? global.PolyerisState.hasRosterConflicts()
+          : global.PolyerisState?.hasDuplicateActiveColors?.();
+        if (!this.isMatchReadOnly?.() && hasConf) { global.AudioSynth?.playCancel?.(); return; }
         this._rosterPickedUp = false;
         this.popColumn({ confirmed: true });
         return;
@@ -796,6 +968,8 @@
         this.syncAll();
         return;
       }
+      if (global.PolyerisRenderer?.isRotating?.() || global.PolyerisTurnFX?.isBusy?.()) return;
+      if (global.PolyerisRenderer?.cancelStaging?.()) return;
       if (st?.pendingRecruit) { st.pendingRecruit = null; this.syncAll(); return; }
       if (st?.pendingEmergencyRescue) { rules?.declineEmergencyRescue?.(st); global.PolyerisRenderer?._afterActionCleanup?.(); return; }
       if (st?.pendingPromotion) { rules?.executePromotion?.(null, null, st); global.PolyerisRenderer?._afterActionCleanup?.(); return; }
@@ -821,18 +995,18 @@
         }
         this.leftList?.layoutChildren?.();
         this.rightList?.layoutChildren?.();
-        if (this.topPod) this.topPod.visible = false;
-        if (this.bottomPod) this.bottomPod.visible = false;
         this.engine.root?.updateTransforms?.();
         return;
       }
 
       // Left Sidebar ghosting
-      const arrowsActive = inRoster || !this.active;
+      const promoOpen = !!(this._modalPopup && this._modalKind === 'promotion' && st?.pendingPromotion);
+      const canCyclePromo = !!(promoOpen && (st.pendingPromotion.options?.length || 0) > 1);
+      const arrowsActive = (inRoster || !this.active) && !promoOpen;
       if (this.leftButtons[1]) this.leftButtons[1].ghost = !arrowsActive && !(this.listTrait?.getMaxScroll?.() > 0);
       if (this.leftButtons[2]) this.leftButtons[2].ghost = !arrowsActive && !(this.listTrait?.getMaxScroll?.() > 0);
-      if (this.leftButtons[3]) this.leftButtons[3].ghost = !inRoster && this.active;
-      if (this.leftButtons[4]) this.leftButtons[4].ghost = !inRoster && this.active;
+      if (this.leftButtons[3]) this.leftButtons[3].ghost = promoOpen ? !canCyclePromo : (!inRoster && this.active);
+      if (this.leftButtons[4]) this.leftButtons[4].ghost = promoOpen ? !canCyclePromo : (!inRoster && this.active);
       if (this.leftButtons[5]) this.leftButtons[5].ghost = this.active;
 
       if (wantMode === 'local_players' && st) {
@@ -847,21 +1021,52 @@
         if (this.rightButtons[2]) this.rightButtons[2].ghost = ro || !isAct || this._rosterPickedUp;
         if (this.rightButtons[3]) this.rightButtons[3].ghost = ro || this._rosterPickedUp || (isAct && activeCount <= 2);
         if (this.rightButtons[4]) this.rightButtons[4].ghost = ro;
-        if (this.rightButtons[5]) this.rightButtons[5].ghost = ro ? false : !!st.hasDuplicateActiveColors();
+        if (this.rightButtons[5]) this.rightButtons[5].ghost = ro ? false : !!(st.hasRosterConflicts ? st.hasRosterConflicts() : st.hasDuplicateActiveColors());
       } else if (wantMode === 'match' && st) {
         const ren = global.PolyerisRenderer;
-        const cell = ren?.selectedKey ? st.getCell(ren.selectedKey) : null;
+        const busy = !!(global.PolyerisTurnFX?.isBusy?.() || ren?.isRotating?.());
         const hasLogNext = !!(tl && tl.gameId === 'polyeris' && (tl.hasPendingEntries() || tl.active));
         const isSpec = !!(net?.isConnected?.() && !net.isLocalPlayersTurn?.());
-        const canAct = !isSpec && !hasLogNext;
-        const canRec = !!(canAct && rules && rules.getRecruitableTypes(st.getCurrentSlot(), st).length > 0 && !st.gameOver);
-        const canEnd = !!(canAct && st.pendingStep && rules?.canFinishPendingStep?.(st));
-        if (this.rightButtons[0]) this.rightButtons[0].ghost = !canAct || !cell?.bard;
-        if (this.rightButtons[1]) this.rightButtons[1].ghost = !canRec;
-        if (this.rightButtons[5]) this.rightButtons[5].ghost = hasLogNext ? false : !canEnd;
+        const curP = st.getCurrentPlayer();
+        const isNpcTurn = !!(curP && curP.isNpc);
+        const canAct = !isSpec && !isNpcTurn && !hasLogNext && !busy && !st.gameOver;
+        const recruitOpen = !!global.PolyerisRecruitCanvas?.isOpen?.();
+        const inPlace = !!(ren && ((ren.selectedKey && !ren.stagedMove) || (ren.isInRecruitPlacementMode?.() && !ren.stagedRecruit)));
+        const hasStaged = !!ren?.hasStagedAction?.();
+
+        let canSelectOrPlace = false;
+        if (canAct && !recruitOpen && ren) {
+          if (ren.stagedMove?.altStep1Key && ren.cursorKey === ren.stagedMove.toKey) {
+            canSelectOrPlace = true;
+          } else if (!hasStaged) {
+            if (inPlace) {
+              canSelectOrPlace = ren.isInRecruitPlacementMode?.()
+                ? !!(ren.getActivePlacementTiles?.()?.includes(ren.cursorKey))
+                : !!(ren.legalMoves?.some(m => m.toKey === ren.cursorKey));
+            } else if (ren.cursorKey) {
+              const c = st.getCell(ren.cursorKey);
+              canSelectOrPlace = !!(c?.piece && !c.piece.tombStone && c.piece.owner === st.getCurrentSlot());
+            }
+          }
+        }
+
+        const canRec = !!(canAct && !promoOpen && !recruitOpen && !hasStaged && !st.pendingEmergencyRescue);
+        const canTarget = !!(st.gameStarted && !st.gameOver && !promoOpen && !recruitOpen && !busy);
+        const canEnd = !!(canAct && (promoOpen || recruitOpen || hasStaged));
+
+        if (this.rightButtons[0]) this.rightButtons[0].ghost = false; // Turn / P#
+        if (this.rightButtons[1]) this.rightButtons[1].ghost = !st.gameStarted || promoOpen || busy; // P# Cap:
+        if (this.rightButtons[2]) this.rightButtons[2].ghost = !canRec; // Recruit
+        if (this.rightButtons[3]) this.rightButtons[3].ghost = !canTarget; // Target / Check / Pair
+        if (this.rightButtons[4]) this.rightButtons[4].ghost = promoOpen ? true : !canSelectOrPlace; // Select / Place
+        if (this.rightButtons[5]) this.rightButtons[5].ghost = hasLogNext ? false : !canEnd; // End Turn / Next
       }
 
-      const canPopPromo = !(net?.isConnected?.() && !net.isLocalPlayersTurn?.()) && !(tl && tl.gameId === 'polyeris' && (tl.hasPendingEntries() || tl.active));
+      const canPopPromo = !(net?.isConnected?.() && !net.isLocalPlayersTurn?.()) &&
+                          !(tl && tl.gameId === 'polyeris' && (tl.hasPendingEntries() || tl.active)) &&
+                          !global.PolyerisTurnFX?.isBusy?.() &&
+                          !global.PolyerisRenderer?.isRotating?.() &&
+                          !global.PolyerisRecruitCanvas?.isOpen?.();
       if (!this.active && st?.pendingPromotion && !this._modalPopup && canPopPromo) {
         const cur = st.getCurrentPlayer();
         if (cur && !cur.isNpc) {
@@ -871,9 +1076,6 @@
 
       this.leftList?.layoutChildren?.();
       this.rightList?.layoutChildren?.();
-      this._layoutHudPods?.();
-      if (this.topPod) this.topPod.visible = !this.active;
-      if (this.bottomPod) this.bottomPod.visible = !this.active;
       this.engine.root?.updateTransforms?.();
     }
 
@@ -882,6 +1084,8 @@
       const arrowMap = { w: 'up', arrowup: 'up', s: 'down', arrowdown: 'down', a: 'left', arrowleft: 'left', d: 'right', arrowright: 'right' };
       this._keyHandler = (e) => {
         if (!this.engine || !this.engine.baseLayerVisible || e.repeat) return;
+        const tgt = e.target;
+        if (tgt && (tgt.closest?.('#tuning-drawer, #metrics-drawer') || ['INPUT', 'TEXTAREA', 'SELECT'].includes(tgt.tagName))) return;
         if (global.ChetoStudioCanvas?.isOpen?.()) return;
         const k = e.key?.toLowerCase();
         if (this._textPopup) {
@@ -900,8 +1104,22 @@
           else if (arrowMap[k]) { e.preventDefault(); global.RoomStatCanvas.onArrow(arrowMap[k]); }
           return;
         }
-        if (k === 'escape') { e.preventDefault(); this.handleSidebarReturn(); return; }
+        if (k === 'escape' || k === 'z') { e.preventDefault(); this.handleSidebarReturn(); return; }
         if (k === 'enter') { e.preventDefault(); this.handleSidebarConfirm(); return; }
+        if (k === ' ' && !this.active && !global.PolyerisRecruitCanvas?.isOpen?.()) {
+          e.preventDefault();
+          if (this._modalKind === 'promotion' && global.PolyerisState?.pendingPromotion) {
+            this.confirmPromotionPopup?.();
+            return;
+          }
+          const r = global.PolyerisRenderer;
+          if (r && !this.rightButtons[4]?.ghost) {
+            const canToggleJoint = !!(r.stagedMove?.altStep1Key && r.cursorKey === r.stagedMove.toKey);
+            if ((r.selectedKey && !r.stagedMove) || canToggleJoint || r.isInRecruitPlacementMode?.()) r.placeAtCursor();
+            else r.selectAtCursor();
+          }
+          return;
+        }
         if (k === 'm') { if (this.active && global.PolyerisState?.gameStarted) this.closeSetupMenu(); else if (!this.active) this.openInGamePause(); return; }
         if (arrowMap[k]) { e.preventDefault(); this.handleNavArrow(arrowMap[k]); }
       };

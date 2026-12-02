@@ -28,7 +28,7 @@
     const guestCanEnter = !!(net?.role === 'guest' && net?.isHostOnline?.() && (net.pendingMatchStartSnap || (armedSave?.matchType === 'Guest' && net.matchStarted)));
     const isGuestWaiting = !guestCanEnter && !isStartedSave && !!(net?.role === 'guest' && net?.isConnected?.());
     const ro = !!(isStartedSave || isGuestWaiting);
-    const hasDupes = !isStartedSave && !!st.hasDuplicateActiveColors?.();
+    const hasDupes = !isStartedSave && !!(st.hasRosterConflicts ? st.hasRosterConflicts() : st.hasDuplicateActiveColors?.());
     const armedCard = armedSave || (this._armedMatchId ? mc?.getSaveById?.(this._armedMatchId, 'polyeris') : null);
     const pendingName = String(st.config?.pendingMatchName || (net?.isConnected?.() ? net.matchName : '') || '').trim();
     const levelTitle = isStartedSave ? (armedSave.presetName || curPreset.name || 'Max Rules') : (isGuestWaiting && st._remotePresetName ? st._remotePresetName : (curPreset.name || 'Max Rules'));
@@ -317,7 +317,7 @@
       mkToggle('set-promo-mode', 'Promotion Steps',        s.promotionMode === 'polyeris', null,
         () => flipRule('promotionMode', s.promotionMode === 'polyeris' ? 'normal' : 'polyeris')),
       mkToggle('set-q-king',     'Queen Succession',       s.queenSuccession,      null, () => flipRule('queenSuccession')),
-      mkToggle('set-king-mig',   'King Migration',         s.kingMigration,        null, () => flipRule('kingMigration')),
+      mkToggle('set-king-mig',   'Conquer',                s.kingMigration,        null, () => flipRule('kingMigration')),
       mkToggle('set-tomb',       'Tomb Stoning',           s.tombStoning,          null, () => flipRule('tombStoning'))
     ]);
   };

@@ -191,7 +191,7 @@
 
     isOpen() { return !!this.active; }
     isAnimating() { return !!(this.getActiveFrame()?.animating); }
-    isBlockingBoard() { return !!(this.active || this._hubConfirmOpen || this._textPopup || this._modalPopup || global.PolyerisRecruitCanvas?.isOpen?.()); }
+    isBlockingBoard() { return !!(this.active || this._hubConfirmOpen || this._textPopup || this._modalPopup || global.PolyerisRecruitCanvas?.isOpen?.() || global.RoomStatCanvas?.isOpen?.()); }
     getActiveFrame() { return this.history[this.history.length - 1]?.frame || this.containerNode; }
     getCurrentPageTitle() { return this.history[this.history.length - 1]?.title || ''; }
 
@@ -276,7 +276,7 @@
       return frame;
     }
 
-    closeSetupMenu() {
+    closeSetupMenu(opts = {}) {
       this.active = false;
       this._hubConfirmOpen = false;
       this._rosterPickedUp = false;
@@ -291,7 +291,7 @@
         this.containerNode.children = [];
       }
       this.history = [];
-      this.syncAll();
+      if (!opts?.keepSync) this.syncAll();
     }
 
     pushColumn(title, renderFn, metadata = {}, originNode = null) {

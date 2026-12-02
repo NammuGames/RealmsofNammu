@@ -23,6 +23,14 @@
   const POLY_COLORS = ['shift', 'burn', 'weave', 'phase', 'lock', 'arch'];
   const cleanSeatName = (val) => String(val || '').trim().slice(0, 12);
   const normPolyShape = (k) => (k === 'octagon' ? 'octogram' : (k || 'triangle'));
+  const POLY_SHAPES = [
+    { shapeKey: 'triangle', orientation: 'pointy' }, { shapeKey: 'triangle', orientation: 'flat' },
+    { shapeKey: 'square',   orientation: 'pointy' }, { shapeKey: 'square',   orientation: 'flat' },
+    { shapeKey: 'pentagon', orientation: 'pointy' }, { shapeKey: 'pentagon', orientation: 'flat' },
+    { shapeKey: 'hexagon',  orientation: 'pointy' }, { shapeKey: 'hexagon',  orientation: 'flat' },
+    { shapeKey: 'octogram', orientation: 'pointy' }, { shapeKey: 'octogram', orientation: 'flat' },
+    { shapeKey: 'circle',   orientation: 'pointy' }
+  ];
   const DEFAULT_SLOT_SHAPES = [
     { shapeKey: 'triangle', orientation: 'pointy' }, { shapeKey: 'square',   orientation: 'flat'   },
     { shapeKey: 'pentagon', orientation: 'pointy' }, { shapeKey: 'hexagon',  orientation: 'pointy' },

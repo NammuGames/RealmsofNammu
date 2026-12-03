@@ -78,6 +78,74 @@
     return this.saveGameMatch(gId, data, draftId || null);
   };
 
+  /**
+   * Saves (or promotes a Draft into) a confirmed pre-start online room placeholder
+   * the moment the Host locks/confirms the room and its match name.
+   */
+  proto.savePreMatchOnlineRoom = function(gameId, opts = {}) {
+    const gId = this.resolveGameId(gameId || opts.game);
+    const code = String(opts.roomCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+    if (!code) return null;
+    const saves = this.getSavesMap(gId);
+    const role = (opts.role === 'Host' || opts.matchType === 'Host') ? 'Host' : 'Guest';
+
+    let existing = null;
+    if (opts.draftId && saves[opts.draftId]) existing = saves[opts.draftId];
+    if (!existing && opts.matchId && saves[opts.matchId]) existing = saves[opts.matchId];
+    if (!existing) {
+      existing = Object.values(saves).find(s => !s?.isDraft && String(s?.roomCode || '').toUpperCase() === code) || null;
+    }
+
+    // Do not downgrade an already-started match back into a pre-start placeholder
+    if (existing && existing.matchStarted && !existing.isLobbyPlaceholder) {
+      this.setActiveMatchId(existing.id, gId);
+      this.setSelectedMatchId(existing.id, gId);
+      return existing;
+    }
+
+    const id = existing?.id || opts.matchId || `${gId}_room_${code}_${Date.now().toString(36)}`;
+    const tagNumber = existing?.tagNumber || this.allocateMatchTagNumber(saves, gId);
+    const matchName = String(opts.matchName || opts.name || existing?.matchName || `Room ${code}`).trim().slice(0, 24) || `Room ${code}`;
+    const hasRosterMeta = !!(opts.rosterMeta && (opts.rosterMeta.seatOwners?.length || opts.rosterMeta.roomSeats?.length));
+    const rosterMeta = hasRosterMeta ? deepClone(opts.rosterMeta) : (existing?.rosterMeta ? deepClone(existing.rosterMeta) : null);
+    const playerCount = Math.max(1, Math.min(6, Number(opts.playerCount) || rosterMeta?.roomSeats?.filter?.(s => s && s.active !== false)?.length || existing?.playerCount || 2));
+    const now = Date.now();
+
+    const record = Object.assign({}, existing || {}, {
+      id,
+      game: gId,
+      name: matchName,
+      matchName,
+      matchType: role,
+      tagNumber,
+      isDraft: false,
+      matchStarted: false,
+      isLobbyPlaceholder: true,
+      roomCode: code,
+      roleBadge: role === 'Host' ? 'Host' : 'Player',
+      lobbyMode: 'Online',
+      playerCount,
+      presetName: opts.presetName || existing?.presetName || (gId === 'puzzle' ? 'Meditate' : (gId === 'nyx_nox_nott' ? 'Classic' : 'Max Rules')),
+      presetId: opts.presetId !== undefined ? opts.presetId : (existing?.presetId || null),
+      settings: opts.settings ? deepClone(opts.settings) : (existing?.settings || null),
+      roster: opts.roster ? deepClone(opts.roster) : (existing?.roster || null),
+      matchConfig: opts.matchConfig ? deepClone(opts.matchConfig) : (existing?.matchConfig || null),
+      presetSnapshot: opts.presetSnapshot ? deepClone(opts.presetSnapshot) : (existing?.presetSnapshot || null),
+      rosterMeta,
+      boardTiles: existing?.boardTiles || [],
+      snapshot: null,
+      createdAt: existing?.createdAt || now,
+      updatedAt: now
+    });
+
+    saves[id] = record;
+    persistTrimmedSaves(saves, gId);
+    this.setActiveMatchId(id, gId);
+    this.setSelectedMatchId(id, gId);
+    this.markUnsaved(gId);
+    return record;
+  };
+
   proto.saveGamePresets = function(gameId, payload, opts = {}) {
     const gId = this.resolveGameId(gameId);
     if (gId === 'puzzle') return this.savePresetsFromMenu(global.GameSettingsCanvas, opts);

@@ -310,6 +310,7 @@
           }
         }
       },
+      mkToggle('set-full-board', 'Full Board',             s.fullBoard !== false,  null, () => flipRule('fullBoard', s.fullBoard === false)),
       mkToggle('set-recruiting', 'Recruiting',             s.recruiting,           null, () => flipRule('recruiting')),
       mkToggle('set-promo-mode', 'Promotion Steps',        s.promotionMode === 'polyeris', null,
         () => flipRule('promotionMode', s.promotionMode === 'polyeris' ? 'normal' : 'polyeris')),

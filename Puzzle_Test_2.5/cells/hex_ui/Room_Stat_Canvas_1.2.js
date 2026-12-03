@@ -320,11 +320,32 @@
     this._selectedIdx = idx;
     this._pickedUp = false;
     this._textPopup = {
+      kind: 'seat_name',
       seatIdx: idx,
       title: 'Player Name',
+      placeholder: 'Player',
       value: String(seat.customName || '').slice(0, 12),
       maxLength: 12,
       originId: originId || `room-p-num-${idx}`,
+      expanded: false
+    };
+    this._focusRoomTextInput();
+    global.AudioSynth?.playClick?.();
+    this.refreshIfOpen();
+  };
+
+  proto.openMatchNamePopup = function(initialValue = '', onConfirm = null, originId = null) {
+    if (this._textPopup) return;
+    this._pickedUp = false;
+    this._textPopup = {
+      kind: 'match_name',
+      title: 'Name Your Match',
+      placeholder: 'Match Name',
+      value: String(initialValue || '').slice(0, 24),
+      maxLength: 24,
+      requireNonEmpty: true,
+      onConfirm,
+      originId: originId || 'room-stat-canvas-frame',
       expanded: false
     };
     this._focusRoomTextInput();
@@ -339,7 +360,7 @@
       global.NammuMobileInputBar.open({
         label: tp.title || 'PLAYER NAME',
         value: tp.value,
-        placeholder: 'Player',
+        placeholder: tp.placeholder || 'Player',
         maxLength: tp.maxLength || 12,
         uppercase: false,
         onInput: (v) => {
@@ -398,6 +419,19 @@
   proto.confirmRoomTextPopup = function() {
     const tp = this._textPopup;
     if (!tp) return;
+    if (tp.kind === 'match_name') {
+      const clean = String(tp.value || '').trim().slice(0, tp.maxLength || 24);
+      if (tp.requireNonEmpty && !clean) {
+        global.AudioSynth?.playCancel?.();
+        return;
+      }
+      const cb = tp.onConfirm;
+      this._closeRoomTextPopupSilent();
+      global.AudioSynth?.playClick?.();
+      if (typeof cb === 'function') cb(clean);
+      else this.refreshIfOpen();
+      return;
+    }
     const clean = String(tp.value || '').trim().slice(0, 12);
     const idx = tp.seatIdx;
     this._closeRoomTextPopupSilent();
@@ -455,7 +489,7 @@
           ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
           const raw = isInput ? String(cur.value || '') : String(cur.title || 'Player Name');
           const isPh = isInput && raw.length === 0;
-          const txt = isPh ? 'Player' : raw;
+          const txt = isPh ? (cur.placeholder || 'Player') : raw;
           ctx.fillStyle = 'rgba(0, 0, 0, 0.65)'; ctx.fillText(txt, 0.5, 3.5);
           ctx.fillStyle = isPh ? 'rgba(148, 163, 184, 0.55)' : (isInput ? '#ffffff' : '#e2e8f0');
           ctx.fillText(txt, 0, 3);

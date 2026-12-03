@@ -243,7 +243,7 @@
       this._pendingPreEnd = null;
       this._pendingMeta = null;
       this.hostLog.push(entry);
-      if (this.hostLog.length > 240) this.hostLog.shift();
+      if (gid !== 'polyeris' && this.hostLog.length > 240) this.hostLog.shift();
       this.lastViewedSeq = Math.max(this.lastViewedSeq, seq);
       return entry;
     }
@@ -271,7 +271,6 @@
         action: deepClone(action)
       };
       this.hostLog.push(entry);
-      if (this.hostLog.length > 240) this.hostLog.shift();
       this.lastViewedSeq = Math.max(this.lastViewedSeq, seq);
       return entry;
     }
@@ -281,7 +280,7 @@
       if (!this.hostLog.some(e => e.seq === entry.seq)) {
         this.hostLog.push(deepClone(entry));
         this.hostLog.sort((a, b) => a.seq - b.seq);
-        if (this.hostLog.length > 240) this.hostLog.shift();
+        if (entry.gameId !== 'polyeris' && this.hostLog.length > 240) this.hostLog.shift();
       }
       this.nextSeq = Math.max(this.nextSeq, entry.seq + 1);
     }

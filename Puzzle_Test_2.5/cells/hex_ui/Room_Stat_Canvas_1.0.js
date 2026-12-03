@@ -277,7 +277,7 @@
         if (net.role === 'host') net.closeRoomAndSave?.();
         else if (net.role === 'guest' || net.searchingCode) net.leaveRoom?.();
       }
-      if (gid === 'puzzle' && global.GameSettingsCanvas) {
+      if (gid === 'puzzle' && global.GameSettingsCanvas && !global.GameSettingsCanvas.selectedSavedMatchId) {
         global.GameSettingsCanvas.config.lobbyMode = 'Local';
       }
       this.savedMatch = null;
@@ -292,11 +292,123 @@
         if (net.role === 'host') net.closeRoomAndSave?.();
         else net.leaveRoom?.();
       }
-      if (gid === 'puzzle' && global.GameSettingsCanvas) {
+      if (gid === 'puzzle' && global.GameSettingsCanvas && !global.GameSettingsCanvas.selectedSavedMatchId) {
         global.GameSettingsCanvas.config.lobbyMode = 'Local';
       }
       this.savedMatch = null;
       this.mode = 'lobby';
+      this.close({ returnToMenu: true, returnToPage: 'Lobby' });
+    }
+
+    _resolveExistingHostMatchName(gid) {
+      const net = global.NetworkP2PManager;
+      const mc = global.MemoryCardManager;
+      if (gid === 'polyeris') {
+        const pm = global.PolyerisMenuAndHUD, st = global.PolyerisState;
+        const armed = pm?._armedMatchId ? mc?.getSaveById?.(pm._armedMatchId, 'polyeris') : null;
+        return String(armed?.matchName || armed?.name || net?.matchName || st?.config?.pendingMatchName || '').trim();
+      }
+      if (gid === 'nyx_nox_nott') {
+        const nm = global.NyxMenuAndHUD, nyx = global.NyxState;
+        const armed = nm?._armedMatchId ? mc?.getSaveById?.(nm._armedMatchId, 'nyx_nox_nott') : null;
+        return String(armed?.matchName || armed?.name || net?.matchName || nyx?.config?.pendingMatchName || '').trim();
+      }
+      const gsc = global.GameSettingsCanvas;
+      const armedDraft = gsc?.getArmedDraft?.();
+      const armedSave = gsc?.getArmedSavedMatch?.();
+      return String(armedDraft?.matchName || armedSave?.matchName || net?.matchName || gsc?.config?.pendingMatchName || '').trim();
+    }
+
+    _finalizeHostRoomConfirm(gid, resolvedName) {
+      const net = global.NetworkP2PManager;
+      const mc = global.MemoryCardManager;
+      if (!net || net.role !== 'host') return;
+      const activeCnt = this.getActiveSeatCount();
+      const cleanName = String(resolvedName || '').trim().slice(0, 24) || `Room ${net.roomCode || 'LIVE'}`;
+
+      this._syncOrderedSeatsToHostGame?.(gid);
+      net.matchName = cleanName;
+      const rosterMeta = net.getRosterMetadata?.() || null;
+      let saveOpts = { role: 'Host', roomCode: net.roomCode, matchName: cleanName, playerCount: activeCnt, rosterMeta };
+
+      if (gid === 'polyeris') {
+        const pm = global.PolyerisMenuAndHUD, st = global.PolyerisState;
+        if (st?.config) {
+          st.config.pendingMatchName = cleanName;
+          st.config.pendingRoomCode = net.roomCode || '';
+        }
+        const curPreset = st?.getActivePreset?.();
+        const armed = pm?._armedMatchId ? mc?.getSaveById?.(pm._armedMatchId, 'polyeris') : null;
+        const draftId = (armed?.matchType === 'Draft') ? armed.id : null;
+        Object.assign(saveOpts, {
+          draftId,
+          presetName: curPreset?.name || 'Max Rules',
+          presetId: curPreset?.id || st?.activePresetId || null,
+          settings: st?.settings || null,
+          roster: st?.roster || null
+        });
+      } else if (gid === 'nyx_nox_nott') {
+        const nm = global.NyxMenuAndHUD, nyx = global.NyxState;
+        if (nyx?.config) {
+          nyx.config.pendingMatchName = cleanName;
+          nyx.config.pendingRoomCode = net.roomCode || '';
+        }
+        const curPreset = nyx?.getActivePreset?.();
+        const armed = nm?._armedMatchId ? mc?.getSaveById?.(nm._armedMatchId, 'nyx_nox_nott') : null;
+        const draftId = (armed?.matchType === 'Draft') ? armed.id : null;
+        Object.assign(saveOpts, {
+          draftId,
+          presetName: curPreset?.name || 'Classic',
+          presetId: curPreset?.id || nyx?.activePresetId || null,
+          settings: nyx ? {
+            diagonals: nyx.diagonals, visualAids: nyx.visualAids,
+            captureTarget: nyx.captureTarget, winLength: nyx.winLength,
+            openingRadius: nyx.openingRadius, boardRadius: nyx.boardRadius
+          } : null,
+          roster: nyx?.roster || null
+        });
+      } else {
+        const gsc = global.GameSettingsCanvas;
+        if (gsc?.config) {
+          gsc.config.lobbyMode = 'Online';
+          gsc.config.pendingMatchName = cleanName;
+          gsc.config.pendingRoomCode = net.roomCode || '';
+        }
+        const wp = gsc?.getActiveWorkingPreset?.();
+        const draftId = gsc?.armedDraftId || null;
+        Object.assign(saveOpts, {
+          draftId,
+          presetName: wp?.name || 'Meditate',
+          presetSnapshot: wp || null,
+          matchConfig: wp?.match ? Object.assign({}, wp.match, { presetName: wp.name }) : null
+        });
+      }
+
+      const saved = mc?.savePreMatchOnlineRoom?.(gid, saveOpts) || null;
+      if (saved) {
+        if (gid === 'polyeris' && global.PolyerisMenuAndHUD) {
+          global.PolyerisMenuAndHUD._armedMatchId = saved.id;
+        } else if (gid === 'nyx_nox_nott' && global.NyxMenuAndHUD) {
+          global.NyxMenuAndHUD._armedMatchId = saved.id;
+        } else if (gid === 'puzzle' && global.GameSettingsCanvas) {
+          global.GameSettingsCanvas.clearArmedDraft?.();
+          global.GameSettingsCanvas.selectedSavedMatchId = saved.id;
+        }
+      }
+
+      net.setRoomLocked?.(true, {
+        gameId: gid,
+        matchId: saved?.id || null,
+        matchName: cleanName,
+        playerCount: activeCnt,
+        presetName: saveOpts.presetName,
+        presetId: saveOpts.presetId || null,
+        settings: saveOpts.settings || null,
+        roster: saveOpts.roster || null,
+        matchConfig: saveOpts.matchConfig || null,
+        rosterMeta
+      });
+      this._toast(`🔒 Saved & Locked "${cleanName}" (Room ${net.roomCode})`);
       this.close({ returnToMenu: true, returnToPage: 'Lobby' });
     }
 
@@ -338,13 +450,19 @@
         this._toast('⚠️ Duplicate player shapes!');
         return;
       }
-      this._syncOrderedSeatsToHostGame?.(gid);
-      if (gid === 'puzzle' && global.GameSettingsCanvas) {
-        global.GameSettingsCanvas.config.lobbyMode = 'Online';
+
+      const existingName = this._resolveExistingHostMatchName(gid);
+      if (existingName) {
+        this._finalizeHostRoomConfirm(gid, existingName);
+        return;
       }
-      net.setRoomLocked?.(true);
-      this._toast(`🔒 Locked Room ${net.roomCode} (${activeCnt} Player${activeCnt > 1 ? 's' : ''})`);
-      this.close({ returnToMenu: true, returnToPage: 'Lobby' });
+      if (typeof this.openMatchNamePopup === 'function') {
+        this.openMatchNamePopup('', (entered) => {
+          this._finalizeHostRoomConfirm(gid, entered);
+        });
+      } else {
+        this._finalizeHostRoomConfirm(gid, `Room ${net.roomCode || 'LIVE'}`);
+      }
     }
   }
 

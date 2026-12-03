@@ -64,6 +64,18 @@
   }
 
   const ZONE_LABELS = ['South', 'South-West', 'North-West', 'North', 'North-East', 'South-East'];
+  const ZONE_TIP_KEYS = Array.from({ length: ZONE_COUNT }, (_, z) => {
+    const [q, r] = rotateCW(-CENTER_RADIUS, -CENTER_RADIUS, z);
+    return keyOf(q, r);
+  });
+
+  function getZoneTipKey(zoneIdx) {
+    return (zoneIdx >= 0 && zoneIdx < ZONE_COUNT) ? ZONE_TIP_KEYS[zoneIdx] : null;
+  }
+
+  function getZoneIdxFromTipKey(key) {
+    return ZONE_TIP_KEYS.indexOf(key);
+  }
 
   function keyOf(q, r) {
     return `${q},${r}`;
@@ -110,33 +122,52 @@
     return [cq, cr];
   }
 
+  function getBoardMetrics(fullBoard = true) {
+    const full = fullBoard !== false;
+    return {
+      fullBoard: full,
+      centerRadius: full ? CENTER_RADIUS : 5,
+      maxRing: full ? 10 : 8,
+      spanV: full ? 32.5 : 26.5,
+      spanH: full ? 34.5 : 28.5
+    };
+  }
+
   /**
-   * Builds all 235 tiles of the Polyeris hexagram:
-   * - 127 center tiles (zoneIdx = -1, hexDistance <= 6)
-   * - 6 outer zones (zoneIdx = 0..5, clockwise from South), each 4 rows (6, 5, 4, 3 = 18 tiles)
+   * Builds the Polyeris hexagram tiles:
+   * - Full Board (235 tiles): 6-ring center (127 tiles) + 6 outer 6-5-4-3 leaves (108 tiles)
+   * - Small Board (163 tiles): 4 open center rings (61 tiles) + ring-5 Row A (A2..A5 zoned,
+   *   A1/A6 corners neutral) + 3 outward leaf rings (B=5, C=4, D=3) -> 16 tiles per zone
    */
-  function buildHexagramTiles() {
+  function buildHexagramTiles(fullBoard = true) {
+    const full = fullBoard !== false;
+    const centerR = full ? CENTER_RADIUS : 5;
     const tiles = new Map();
     const zoneTiles = [[], [], [], [], [], []];
 
-    // 1. Center 6-ring hexagon (127 tiles)
-    for (let q = -CENTER_RADIUS; q <= CENTER_RADIUS; q++) {
-      for (let r = -CENTER_RADIUS; r <= CENTER_RADIUS; r++) {
-        if (hexDistance(q, r) <= CENTER_RADIUS) {
+    // 1. Center hexagon (radius 6 = 127 tiles for Full; radius 5 = 91 tiles for Small)
+    for (let q = -centerR; q <= centerR; q++) {
+      for (let r = -centerR; r <= centerR; r++) {
+        if (hexDistance(q, r) <= centerR) {
           const k = keyOf(q, r);
           tiles.set(k, { q, r, key: k, zoneIdx: -1, depth: 0, col: -1 });
         }
       }
     }
 
-    // 2. Six outer 6-5-4-3 leaves (Zone 0 = South; Zone z = rotateCW(Zone 0, z))
+    // 2. Six outer zones (Zone 0 = South; Zone z = rotateCW(Zone 0, z))
+    // Full Board:  depth 1..4 outside centerR=6 -> widths 6,5,4,3 (18 tiles/zone)
+    // Small Board: depth 1 sits on Ring 5 skipping overlapping corners A1(col 0)/A6(col 5),
+    //              depth 2..4 extend 3 rings out (widths 5,4,3 -> 16 tiles/zone)
     for (let z = 0; z < ZONE_COUNT; z++) {
       for (let depth = 1; depth <= ZONE_DEPTH; depth++) {
         const width = ZONE_ROW_WIDTHS[depth - 1];
-        for (let col = 0; col < width; col++) {
-          // Zone 0 (South, horizontal left-to-right): q = -6 + col, r = -depth - col
-          const baseQ = -CENTER_RADIUS + col;
-          const baseR = -depth - col;
+        const colStart = (!full && depth === 1) ? 1 : 0;
+        const colEnd = (!full && depth === 1) ? (width - 2) : (width - 1);
+        const rDepth = full ? depth : (depth - 1);
+        for (let col = colStart; col <= colEnd; col++) {
+          const baseQ = -centerR + col;
+          const baseR = -rDepth - col;
           const [q, r] = rotateCW(baseQ, baseR, z);
           const k = keyOf(q, r);
           const tile = { q, r, key: k, zoneIdx: z, depth, col };
@@ -176,9 +207,10 @@
    * King moves 1 step diagonally back-left / back-right; that side's Rook moves
    * 1 step diagonally straight-forward (`[1, 1]` rotated into homeZone).
    */
-  function getCastlingConfigs(homeZoneIdx = 0) {
+  function getCastlingConfigs(homeZoneIdx = 0, fullBoard = true) {
+    const shift = (fullBoard !== false) ? 0 : 1;
     const rotKey = (q, r) => {
-      const [rq, rr] = rotateCW(q, r, homeZoneIdx);
+      const [rq, rr] = rotateCW(q + shift, r + shift, homeZoneIdx);
       return keyOf(rq, rr);
     };
     const kingFromKey = rotKey(-4, -4);
@@ -403,6 +435,9 @@
     ZONE_ROW_WIDTHS,
     ZONE_COUNT,
     ZONE_LABELS,
+    ZONE_TIP_KEYS,
+    getZoneTipKey,
+    getZoneIdxFromTipKey,
     ADJ_DIRS,
     DIAG_DIRS,
     KNIGHT_LEAPS,
@@ -414,6 +449,7 @@
     hexDistanceBetween,
     rotateCW,
     rotateCCW,
+    getBoardMetrics,
     buildHexagramTiles,
     getZoneForwardDirs,
     getZoneForwardBackDiags,

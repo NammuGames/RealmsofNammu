@@ -128,6 +128,9 @@
 
     invalidateBackground() {
       this._bgKey = null;
+      this._zoneKey = null;
+      this._hoverRev = (this._hoverRev || 0) + 1;
+      this._hoverPathCacheKey = null;
     }
 
     clearSelection() {
@@ -138,6 +141,7 @@
       this.stagedPreviewMoves = [];
       this.stagedTetherAlpha = 0.0;
       this.stagedRecruit = null;
+      this._hoverPathCacheKey = null;
     }
 
     resetHighlightModes(instant = false) {
@@ -227,6 +231,33 @@
       return this.flipBookIdx !== null;
     }
 
+    _findPrevNonEmptyFlipIdx(beforeIdx) {
+      const state = global.PolyerisState;
+      const entries = state?.flipBook?.entries;
+      if (!Array.isArray(entries) || entries.length === 0) return -1;
+      for (let i = Math.min(entries.length - 1, (beforeIdx ?? entries.length) - 1); i >= 0; i--) {
+        if (state.isFlipEntryNonEmpty(entries[i])) return i;
+      }
+      return -1;
+    }
+
+    _findNextNonEmptyFlipIdx(afterIdx) {
+      const state = global.PolyerisState;
+      const entries = state?.flipBook?.entries;
+      if (!Array.isArray(entries) || entries.length === 0) return -1;
+      for (let i = Math.max(0, (afterIdx ?? -1) + 1); i < entries.length; i++) {
+        if (state.isFlipEntryNonEmpty(entries[i])) return i;
+      }
+      return -1;
+    }
+
+    canStepFlipBookBackward() {
+      const state = global.PolyerisState;
+      if (!state?.hasFlipBookHistory?.()) return false;
+      const cur = (this.flipBookIdx === null) ? (state.flipBook?.entries?.length || 0) : this.flipBookIdx;
+      return this._findPrevNonEmptyFlipIdx(cur) >= 0;
+    }
+
     _triggerFlipPathRipples(pathEntry, isForward = false) {
       const tfx = global.PolyerisTurnFX;
       if (!pathEntry || !tfx?.triggerPlacementRipple) return;
@@ -245,28 +276,30 @@
     stepFlipBookBackward() {
       const state = global.PolyerisState;
       if (!state || !state.gameStarted || this.isRotating() || global.PolyerisTurnFX?.isBusy?.()) return false;
-      const hist = state.turnHistory;
-      if (!Array.isArray(hist) || hist.length === 0) return false;
+      if (!state.hasFlipBookHistory?.()) return false;
 
       if (this.flipBookIdx === null) {
         if (!this._canLocalActOnBoard()) return false;
         if (state.pendingPromotion || state.pendingRecruit || state.pendingEmergencyRescue) return false;
-        this._liveFlipSnap = state.captureFlipSnap();
+        const targetIdx = this._findPrevNonEmptyFlipIdx(state.flipBook.entries.length);
+        if (targetIdx < 0) return false;
+        this._liveFlipSnap = state.exportMatchSnapshot({ includeFlipBook: false });
         this._liveCapInspectSlot = this.capInspectSlot;
         this.clearSelection();
         this.deactivateSpecialHighlightMode();
-        this.flipBookIdx = hist.length - 1;
-      } else if (this.flipBookIdx > 0) {
-        this.flipBookIdx -= 1;
+        this.flipBookIdx = targetIdx;
       } else {
-        return false;
+        const prevIdx = this._findPrevNonEmptyFlipIdx(this.flipBookIdx);
+        if (prevIdx < 0) return false;
+        this.flipBookIdx = prevIdx;
       }
 
-      const ent = hist[this.flipBookIdx];
-      state.restoreFlipSnap(ent.beforeSnap, ent.pathEntry || null);
+      const res = state.restoreFlipBookFrame(this.flipBookIdx, global.PolyerisRules);
+      const causalPath = res?.causalPath || null;
+      this._lastFlipCausalPath = causalPath;
       const activeBefore = state.getCurrentPlayer?.();
-      this.capInspectSlot = ent.pathEntry?.ownerSlot ?? activeBefore?.slotIdx ?? this.capInspectSlot;
-      this._triggerFlipPathRipples(ent.pathEntry, false);
+      this.capInspectSlot = causalPath?.ownerSlot ?? activeBefore?.slotIdx ?? this.capInspectSlot;
+      this._triggerFlipPathRipples(causalPath, false);
       this.invalidateBackground();
       global.AudioSynth?.playClick?.();
       global.PolyerisMenuAndHUD?.syncAll?.();
@@ -276,21 +309,22 @@
     stepFlipBookForward() {
       if (this.flipBookIdx === null) return false;
       const state = global.PolyerisState;
-      const hist = state?.turnHistory || [];
-      const prevEnt = hist[this.flipBookIdx];
-      if (this.flipBookIdx + 1 < hist.length) {
-        this.flipBookIdx += 1;
-        const ent = hist[this.flipBookIdx];
-        state.restoreFlipSnap(ent.beforeSnap, ent.pathEntry || null);
+      const prevCausal = this._lastFlipCausalPath || null;
+      const nextIdx = this._findNextNonEmptyFlipIdx(this.flipBookIdx);
+      if (nextIdx >= 0) {
+        this.flipBookIdx = nextIdx;
+        const res = state.restoreFlipBookFrame(this.flipBookIdx, global.PolyerisRules);
+        const causalPath = res?.causalPath || null;
+        this._lastFlipCausalPath = causalPath;
         const activeBefore = state.getCurrentPlayer?.();
-        this.capInspectSlot = ent.pathEntry?.ownerSlot ?? activeBefore?.slotIdx ?? this.capInspectSlot;
-        this._triggerFlipPathRipples(prevEnt?.pathEntry, true);
+        this.capInspectSlot = causalPath?.ownerSlot ?? activeBefore?.slotIdx ?? this.capInspectSlot;
+        this._triggerFlipPathRipples(prevCausal, true);
         this.invalidateBackground();
         global.AudioSynth?.playClick?.();
         global.PolyerisMenuAndHUD?.syncAll?.();
         return true;
       }
-      this._triggerFlipPathRipples(prevEnt?.pathEntry, true);
+      this._triggerFlipPathRipples(prevCausal, true);
       return this.exitFlipBook(false);
     }
 
@@ -298,8 +332,9 @@
       if (this.flipBookIdx === null) return false;
       const state = global.PolyerisState;
       this.flipBookIdx = null;
+      this._lastFlipCausalPath = null;
       if (state && this._liveFlipSnap) {
-        state.restoreFlipSnap(this._liveFlipSnap);
+        state.importMatchSnapshot(this._liveFlipSnap, { preserveFlipBook: true });
       }
       this.capInspectSlot = this._liveCapInspectSlot;
       this._liveFlipSnap = null;
@@ -640,9 +675,10 @@
     }
 
     getStandardZoom(frameW = 900, frameH = 790) {
-      // Full R=10 hexagram spans ~32 * baseHexRadius vertically and ~35 * baseHexRadius horizontally
-      const fitH = (frameH * 0.92) / (32.5 * this.baseHexRadius);
-      const fitW = (frameW * 0.92) / (34.5 * this.baseHexRadius);
+      const isFull = global.PolyerisState?.isFullBoard ? global.PolyerisState.isFullBoard() : true;
+      const metrics = global.PolyerisBoardMath?.getBoardMetrics?.(isFull) || { spanV: 32.5, spanH: 34.5 };
+      const fitH = (frameH * 0.92) / (metrics.spanV * this.baseHexRadius);
+      const fitW = (frameW * 0.92) / (metrics.spanH * this.baseHexRadius);
       return Math.max(0.35, Math.min(1.0, fitH, fitW));
     }
 
@@ -1147,6 +1183,72 @@
       }
     }
 
+    _computeZoneCacheKey(state, cState) {
+      const isFull = state.isFullBoard ? (state.isFullBoard() ? 1 : 0) : 1;
+      const tBorderOp = cState.tileBorderOpacity ?? 0.60;
+      const tStepDec = cState.tileStepDecrement ?? 0.25;
+      const tSteps = cState.tileInnerSteps ?? 3;
+      const tStepThick = cState.tileStepThickness ?? 2.0;
+      const zSig = (state.zoneOwners || []).map((z) => {
+        if (!z || z.state === 'neutral') return 'n';
+        const owner = (z.ownerSlot !== null && z.ownerSlot !== undefined) ? state.getPlayer(z.ownerSlot) : null;
+        return `${z.state}:${z.ownerSlot}:${z.originalColorKey || owner?.colorKey || ''}`;
+      }).join(',');
+      return `${isFull}|${tBorderOp}|${tStepDec}|${tSteps}|${tStepThick}|${zSig}`;
+    }
+
+    _buildZoneCache(state, math, cState, bz) {
+      if (typeof document === 'undefined') return;
+      const hexR = this.baseHexRadius;
+      const halfW = Math.ceil(19 * hexR) + 40;
+      const halfH = Math.ceil(18 * hexR) + 40;
+      const w = halfW * 2, h = halfH * 2;
+
+      if (!this._zoneCanvas) {
+        this._zoneCanvas = document.createElement('canvas');
+        this._zoneCtx = this._zoneCanvas.getContext('2d');
+      }
+      if (this._zoneCanvas.width !== w || this._zoneCanvas.height !== h) {
+        this._zoneCanvas.width = w;
+        this._zoneCanvas.height = h;
+      } else {
+        this._zoneCtx.clearRect(0, 0, w, h);
+      }
+      this._bgOrigin = { x: halfW, y: halfH };
+
+      const tBorderOp = cState.tileBorderOpacity ?? 0.60;
+      const tStepDec = cState.tileStepDecrement ?? 0.25;
+      const tSteps = cState.tileInnerSteps ?? 3;
+      const tStepThick = cState.tileStepThickness ?? 2.0;
+      const effR = hexR - 1.5;
+
+      for (const tile of state.tiles.values()) {
+        if (tile.zoneIdx < 0) continue;
+        const zCol = this._getZoneTileColor(tile, state, math);
+        if (!zCol) continue;
+        const { x, y } = math.hexToScreen(tile.q, tile.r, halfW, halfH, hexR);
+        const verts = UNIT_HEX_CORNERS.map(c => ({ x: x + effR * c.cos, y: y + effR * c.sin }));
+        if (bz) {
+          bz.renderFrameBezel(this._zoneCtx, verts, {
+            bgColor: zCol, bgOpacity: 0, strokeColor: zCol, strokeOpacity: tBorderOp,
+            innerHighlight: {
+              enabled: true, color: zCol, steps: tSteps, stepThickness: tStepThick,
+              borderOpacity: tBorderOp, stepDecrement: tStepDec, zoom: 1.0, drawBoundaryLine: false
+            }
+          });
+        } else {
+          this._zoneCtx.beginPath();
+          verts.forEach((v, idx) => idx === 0 ? this._zoneCtx.moveTo(v.x, v.y) : this._zoneCtx.lineTo(v.x, v.y));
+          this._zoneCtx.closePath();
+          this._zoneCtx.strokeStyle = zCol;
+          this._zoneCtx.globalAlpha = tBorderOp;
+          this._zoneCtx.lineWidth = 1.6;
+          this._zoneCtx.stroke();
+          this._zoneCtx.globalAlpha = 1.0;
+        }
+      }
+    }
+
     _getZoneTileColor(tile, state, math) {
       if (!tile || tile.zoneIdx < 0) return null;
       const zInfo = state.zoneOwners[tile.zoneIdx];
@@ -1188,7 +1290,8 @@
     startMatchStartAnim(onComplete = null, opts = {}) {
       this.matchEndAnim = null;
       const beatSec = global.H_TIMING?.BEAT_SEC ?? (Math.pow(12, 8) / 1420405751.768);
-      const maxRing = 10; // 6 center rings + 4 outer leaf rings
+      const isFull = global.PolyerisState?.isFullBoard ? global.PolyerisState.isFullBoard() : true;
+      const maxRing = global.PolyerisBoardMath?.getBoardMetrics?.(isFull)?.maxRing ?? (isFull ? 10 : 8);
       const tileSpawnSec = beatSec * 3;
       const ringSpacingSec = beatSec * 0.45;
       const objectsFadeSec = beatSec * 2;
@@ -1205,7 +1308,8 @@
     startMatchEndAnim(onComplete = null, opts = {}) {
       this.matchStartAnim = null;
       const beatSec = global.H_TIMING?.BEAT_SEC ?? (Math.pow(12, 8) / 1420405751.768);
-      const maxRing = 10;
+      const isFull = global.PolyerisState?.isFullBoard ? global.PolyerisState.isFullBoard() : true;
+      const maxRing = global.PolyerisBoardMath?.getBoardMetrics?.(isFull)?.maxRing ?? (isFull ? 10 : 8);
       const objectsFadeSec = beatSec * 3;
       const tileSpawnSec = beatSec * 3;
       const ringSpacingSec = beatSec * 0.45;
@@ -1258,6 +1362,10 @@
       const effR = hexR - 1.5;
       const tBgOp = cState.tileBgOpacity ?? 0.20, tBorderOp = cState.tileBorderOpacity ?? 0.60;
       const tStepDec = cState.tileStepDecrement ?? 0.25, tSteps = cState.tileInnerSteps ?? 3, tStepThick = cState.tileStepThickness ?? 2.0;
+      const zoneAlpha = this.getZoneLayerAlpha?.() ?? 1.0;
+      const neutralFill = 'rgba(15, 23, 42, 0.35)';
+      const neutralGlow = 'rgba(56, 189, 248, 0.16)';
+      const verts = UNIT_HEX_CORNERS.map(c => ({ x: effR * c.cos, y: effR * c.sin }));
 
       ctx.save();
       ctx.translate(this.originX, this.originY);
@@ -1268,21 +1376,33 @@
         const sc = this._getAnimatedTileScale(math.hexDistance(tile.q, tile.r));
         if (sc <= 0.001) continue;
         const { x, y } = math.hexToScreen(tile.q, tile.r, 0, 0, hexR);
-        const { fillCol, glowCol } = this._getTileColors(tile, state);
+        const zCol = (tile.zoneIdx >= 0 && zoneAlpha > 0.001) ? this._getZoneTileColor(tile, state, math) : null;
         ctx.save();
         ctx.translate(x, y);
         ctx.scale(sc, sc);
         if (bz) {
-          const verts = UNIT_HEX_CORNERS.map(c => ({ x: effR * c.cos, y: effR * c.sin }));
           bz.renderFrameBezel(ctx, verts, {
-            bgColor: fillCol, bgOpacity: tBgOp, strokeColor: glowCol, strokeOpacity: tBorderOp,
+            bgColor: neutralFill, bgOpacity: tBgOp, strokeColor: neutralGlow, strokeOpacity: tBorderOp,
             innerHighlight: {
-              enabled: true, color: glowCol, steps: tSteps, stepThickness: tStepThick,
+              enabled: true, color: neutralGlow, steps: tSteps, stepThickness: tStepThick,
               borderOpacity: tBorderOp, stepDecrement: tStepDec, zoom: 1.0, drawBoundaryLine: false
             }
           });
+          if (zCol) {
+            const zBorderOp = tBorderOp * zoneAlpha;
+            bz.renderFrameBezel(ctx, verts, {
+              bgColor: zCol, bgOpacity: 0, strokeColor: zCol, strokeOpacity: zBorderOp,
+              innerHighlight: {
+                enabled: true, color: zCol, steps: tSteps, stepThickness: tStepThick,
+                borderOpacity: zBorderOp, stepDecrement: tStepDec, zoom: 1.0, drawBoundaryLine: false
+              }
+            });
+          }
         } else {
-          this._drawHighlightHex(ctx, 0, 0, effR, fillCol, glowCol, tBgOp, tBorderOp, 1.6);
+          this._drawHighlightHex(ctx, 0, 0, effR, neutralFill, neutralGlow, tBgOp, tBorderOp, 1.6);
+          if (zCol) {
+            this._drawHighlightHex(ctx, 0, 0, effR, zCol, zCol, 0, tBorderOp * zoneAlpha, 1.6);
+          }
         }
         ctx.restore();
       }
@@ -1376,9 +1496,82 @@
      * Outer 3 vertices form a regular (equilateral) triangle from connected tile-edge midpoints to
      * front apex (-1.5R), while the 4th inner crotch is anchored at the tile's forward vertex (-R).
      */
+    _getOrBuildChevronSprite(colorHex, cState, bz, math) {
+      if (typeof document === 'undefined' || !math?.getForwardVertexPose) return null;
+      if (!this._chevronCache) this._chevronCache = new Map();
+      const tBgOp = cState.tileBgOpacity ?? 0.20;
+      const tBorderOp = cState.tileBorderOpacity ?? 0.60;
+      const tStepDec = cState.tileStepDecrement ?? 0.25;
+      const tSteps = cState.tileInnerSteps ?? 3;
+      const tStepThick = cState.tileStepThickness ?? 2.0;
+      const spriteR = 64;
+      const key = `${colorHex}|${tBgOp}|${tBorderOp}|${tStepDec}|${tSteps}|${tStepThick}|${bz ? 1 : 0}`;
+      const cached = this._chevronCache.get(key);
+      if (cached) return cached;
+
+      const pose = math.getForwardVertexPose(0, spriteR, 0);
+      const pad = Math.ceil(tSteps * tStepThick * 2 + 12);
+      const halfW = Math.ceil(Math.abs(pose.halfBase) + pad);
+      const minY = Math.min(0, pose.apexOffset, pose.wingOffset) - pad;
+      const maxY = Math.max(0, pose.apexOffset, pose.wingOffset) + pad;
+      const w = halfW * 2;
+      const h = Math.ceil(maxY - minY);
+      const anchorX = halfW;
+      const anchorY = -minY;
+
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const sCtx = canvas.getContext('2d');
+      if (!sCtx) return null;
+
+      const verts = [
+        { x: 0,              y: pose.apexOffset },
+        { x: pose.halfBase,  y: pose.wingOffset },
+        { x: 0,              y: 0 },
+        { x: -pose.halfBase, y: pose.wingOffset }
+      ];
+      sCtx.save();
+      sCtx.translate(anchorX, anchorY);
+      if (bz) {
+        bz.renderFrameBezel(sCtx, verts, {
+          bgColor: colorHex, bgOpacity: tBgOp, strokeColor: colorHex, strokeOpacity: tBorderOp,
+          innerHighlight: {
+            enabled: true, color: colorHex, steps: tSteps, stepThickness: tStepThick,
+            borderOpacity: tBorderOp, stepDecrement: tStepDec, zoom: spriteR / Math.max(1, this.baseHexRadius || 30), drawBoundaryLine: false
+          }
+        });
+      } else {
+        sCtx.beginPath();
+        sCtx.moveTo(verts[0].x, verts[0].y);
+        for (let i = 1; i < verts.length; i++) sCtx.lineTo(verts[i].x, verts[i].y);
+        sCtx.closePath();
+        sCtx.fillStyle = colorHex; sCtx.globalAlpha = tBgOp; sCtx.fill();
+        sCtx.strokeStyle = colorHex; sCtx.globalAlpha = tBorderOp; sCtx.lineWidth = 3.0; sCtx.stroke();
+      }
+      sCtx.restore();
+
+      if (this._chevronCache.size >= 48) this._chevronCache.clear();
+      const entry = { canvas, anchorX, anchorY, spriteR };
+      this._chevronCache.set(key, entry);
+      return entry;
+    }
+
     _drawForwardChevron(ctx, pieceX, pieceY, effR, homeZoneIdx, colorHex, cState, bz, math, alphaScale = 1.0) {
       if (!math || alphaScale <= 0.001) return;
       const pose = math.getForwardVertexPose(homeZoneIdx, effR, this.viewAngleRad);
+      const sprite = this._getOrBuildChevronSprite(colorHex, cState, bz, math);
+      if (sprite) {
+        ctx.save();
+        ctx.translate(pieceX + pose.dx, pieceY + pose.dy);
+        ctx.rotate(pose.rotRad);
+        if (alphaScale < 0.999) ctx.globalAlpha *= alphaScale;
+        const sc = effR / sprite.spriteR;
+        ctx.drawImage(sprite.canvas, -sprite.anchorX * sc, -sprite.anchorY * sc, sprite.canvas.width * sc, sprite.canvas.height * sc);
+        ctx.restore();
+        return;
+      }
+
       const tBgOp = (cState.tileBgOpacity ?? 0.20) * alphaScale;
       const tBorderOp = (cState.tileBorderOpacity ?? 0.60) * alphaScale;
       const tStepDec = cState.tileStepDecrement ?? 0.25;
@@ -1440,11 +1633,24 @@
      * Returns Map<tileKey, { colorHex }>.
      */
     _computeHoverPathMap(state, rules) {
-      const out = new Map();
-      if (!state || !rules || this.isInRecruitPlacementMode()) return out;
+      const outEmpty = new Map();
+      if (!state || !rules || this.isInRecruitPlacementMode()) return outEmpty;
       // Normal Target mode hides hover, selected, and staged paths for clearer threat inspection
-      if (this.highlightMode === 'target' && !this._inCheckLockActive) return out;
+      if (this.highlightMode === 'target' && !this._inCheckLockActive) return outEmpty;
 
+      const curCell = this.cursorKey ? state.getCell(this.cursorKey) : null;
+      const curSig = curCell?.piece
+        ? `${curCell.piece.id}:${curCell.piece.type}:${curCell.piece.owner}:${curCell.piece.tombStone ? 1 : 0}:${curCell.bard?.id || 0}`
+        : '';
+      const stagedSig = this.stagedMove
+        ? `${this.stagedMove.fromKey}>${this.stagedMove.toKey}:${this.stagedMove.step1Key || ''}:${this.stagedPreviewMoves?.length || 0}`
+        : '';
+      const cacheKey = `${this._hoverRev || 0}|${this.highlightMode}|${this._inCheckLockActive ? 1 : 0}|${state.turnNumber}|${state.board.size}|${state.getCurrentSlot()}|${this.flipBookIdx ?? ''}|${state.enPassantTarget?.skipKey || ''}|${stagedSig}|${this.selectedKey || ''}|${this.selectedMoveMode || ''}|${this.legalMoves?.length || 0}|${this.cursorKey || ''}|${curSig}`;
+      if (this._hoverPathCacheKey === cacheKey && this._hoverPathCacheMap) {
+        return this._hoverPathCacheMap;
+      }
+
+      const out = new Map();
       let sourceOwnerSlot = null;
       let movesToShow = null;
 
@@ -1458,7 +1664,7 @@
           movesToShow = this.legalMoves || [];
         }
       } else if (this.cursorKey) {
-        const hc = state.getCell(this.cursorKey);
+        const hc = curCell;
         if (hc?.piece && !hc.piece.tombStone) {
           sourceOwnerSlot = hc.piece.owner;
           const legalModes = rules.getLegalMoveModes
@@ -1469,27 +1675,30 @@
         }
       }
 
-      if (sourceOwnerSlot === null || !movesToShow || !movesToShow.length) return out;
-      const owner = state.getPlayer(sourceOwnerSlot);
-      if (!owner) return out;
-      const ownerHex = state.getColorHex(owner.colorKey);
-      const strong = !!(this.stagedMove || this.selectedKey || (sourceOwnerSlot !== state.getCurrentSlot()));
+      if (sourceOwnerSlot !== null && movesToShow && movesToShow.length) {
+        const owner = state.getPlayer(sourceOwnerSlot);
+        if (owner) {
+          const ownerHex = state.getColorHex(owner.colorKey);
+          const strong = !!(this.stagedMove || this.selectedKey || (sourceOwnerSlot !== state.getCurrentSlot()));
 
-      for (let i = 0; i < movesToShow.length; i++) {
-        const m = movesToShow[i];
-        // Knight-type leaps (Knight, Witch leap, Mage leap) highlight only their legal destination
-        // on individual hover/select preview, while still snapping along the full 4-tile path on move.
-        const tilesToHighlight = m.isKnightLeap
-          ? [m.toKey]
-          : (rules.getMovePathTiles ? rules.getMovePathTiles(m, state).slice(1) : [m.toKey]);
-        for (let j = 0; j < tilesToHighlight.length; j++) {
-          const tk = tilesToHighlight[j];
-          if (!state.tiles.has(tk)) continue;
-          if (!out.has(tk)) {
-            out.set(tk, { colorHex: ownerHex, strong });
+          for (let i = 0; i < movesToShow.length; i++) {
+            const m = movesToShow[i];
+            const tilesToHighlight = m.isKnightLeap
+              ? [m.toKey]
+              : (rules.getMovePathTiles ? rules.getMovePathTiles(m, state).slice(1) : [m.toKey]);
+            for (let j = 0; j < tilesToHighlight.length; j++) {
+              const tk = tilesToHighlight[j];
+              if (!state.tiles.has(tk)) continue;
+              if (!out.has(tk)) {
+                out.set(tk, { colorHex: ownerHex, strong });
+              }
+            }
           }
         }
       }
+
+      this._hoverPathCacheKey = cacheKey;
+      this._hoverPathCacheMap = out;
       return out;
     }
 
@@ -1631,16 +1840,7 @@
             else global.AudioSynth?.playGameOver?.();
           }
         }
-        if (anim.elapsed < anim.objectsFadeSec) {
-          const bgKey = `neutral_${tBgOp}_${tBorderOp}`;
-          if (this._bgKey !== bgKey || !this._bgCanvas) { this._buildBackgroundCache(state, math, cState, bz); this._bgKey = bgKey; }
-          if (this._bgCanvas) {
-            ctx.save(); ctx.translate(this.originX, this.originY); ctx.rotate(this.viewAngleRad); ctx.scale(this.zoom, this.zoom);
-            ctx.drawImage(this._bgCanvas, -this._bgOrigin.x, -this._bgOrigin.y); ctx.restore();
-          }
-        } else {
-          this._drawAnimatedTiles(ctx, state, math, cState, bz);
-        }
+        this._drawAnimatedTiles(ctx, state, math, cState, bz);
         if (anim.elapsed >= anim.totalDuration) {
           const cb = anim.onComplete;
           this.matchEndAnim = null;
@@ -1649,7 +1849,8 @@
           return;
         }
       } else {
-        const bgKey = `neutral_${tBgOp}_${tBorderOp}`;
+        const isFull = state.isFullBoard ? (state.isFullBoard() ? 1 : 0) : 1;
+        const bgKey = `neutral_${isFull}_${tBgOp}_${tBorderOp}`;
         if (this._bgKey !== bgKey || !this._bgCanvas) {
           this._buildBackgroundCache(state, math, cState, bz);
           this._bgKey = bgKey;
@@ -1685,16 +1886,54 @@
       // 2. Zone Tiles + Persistent Past-Move Trails (fade together at zoneAlpha)
       const zoneAlpha = this.getZoneLayerAlpha();
       if (zoneAlpha > 0.001) {
-        // 2a. Colored Zone tiles (active zones + eliminated 5 center tiles & 13 gray perimeter tiles)
-        for (const tile of state.tiles.values()) {
-          if (tile.zoneIdx < 0) continue;
-          const zCol = this._getZoneTileColor(tile, state, math);
-          if (!zCol) continue;
-          const hp = hoverPathMap.get(tile.key);
-          // Hover path of a DIFFERENT color overrules Zone tile; SAME color stacks opacity
-          if (hp && hp.colorHex.toLowerCase() !== zCol.toLowerCase()) continue;
-          const pt = proj(tile.key);
-          if (pt) this._drawBezelHex(ctx, pt.x, pt.y, effR, zCol, 0, tBorderOp, cState, bz, zoneAlpha);
+        // 2a. Colored Zone tiles (cached offscreen canvas drawn in 1 drawImage; skipped during start/end anim)
+        if (!this.matchStartAnim && !this.matchEndAnim) {
+          const zKey = this._computeZoneCacheKey(state, cState);
+          if (this._zoneKey !== zKey || !this._zoneCanvas) {
+            this._buildZoneCache(state, math, cState, bz);
+            this._zoneKey = zKey;
+          }
+          if (this._zoneCanvas && this._bgOrigin) {
+            const punchHexes = [];
+            if (hoverPathMap.size > 0) {
+              hoverPathMap.forEach((hp, tk) => {
+                const tile = state.tiles.get(tk);
+                if (!tile || tile.zoneIdx < 0) return;
+                const zCol = this._getZoneTileColor(tile, state, math);
+                if (zCol && hp.colorHex.toLowerCase() !== zCol.toLowerCase()) {
+                  const pt = proj(tk);
+                  if (pt) punchHexes.push(pt);
+                }
+              });
+            }
+            ctx.save();
+            ctx.globalAlpha *= zoneAlpha;
+            if (punchHexes.length > 0) {
+              const pad = 4000;
+              const punchR = Math.max(4, (this.baseHexRadius - 1.5) * this.zoom + 1.5);
+              const cosA = Math.cos(this.viewAngleRad), sinA = Math.sin(this.viewAngleRad);
+              ctx.beginPath();
+              ctx.rect(this.originX - pad, this.originY - pad, pad * 2, pad * 2);
+              for (let i = 0; i < punchHexes.length; i++) {
+                const p = punchHexes[i];
+                for (let c = 0; c < 6; c++) {
+                  const lx = punchR * UNIT_HEX_CORNERS[c].cos;
+                  const ly = punchR * UNIT_HEX_CORNERS[c].sin;
+                  const vx = p.x + lx * cosA - ly * sinA;
+                  const vy = p.y + lx * sinA + ly * cosA;
+                  if (c === 0) ctx.moveTo(vx, vy);
+                  else ctx.lineTo(vx, vy);
+                }
+                ctx.closePath();
+              }
+              ctx.clip('evenodd');
+            }
+            ctx.translate(this.originX, this.originY);
+            ctx.rotate(this.viewAngleRad);
+            ctx.scale(this.zoom, this.zoom);
+            ctx.drawImage(this._zoneCanvas, -this._bgOrigin.x, -this._bgOrigin.y);
+            ctx.restore();
+          }
         }
 
         // 2b. Persistent Past-Move Paths + Live Placed/Committing Recruit Spinners

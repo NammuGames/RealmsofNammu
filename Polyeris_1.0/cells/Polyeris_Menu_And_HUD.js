@@ -391,7 +391,7 @@
       else if (this._textPopup) this._mountTextPopup?.();
     }
 
-    _buildPolyerisSavePayload(overrideType = null) {
+    _buildPolyerisSavePayload(overrideType = null, snapOpts = {}) {
       const st = global.PolyerisState, net = global.NetworkP2PManager, mc = global.MemoryCardManager;
       if (!st) return null;
       const curPreset = st.getActivePreset?.();
@@ -414,21 +414,22 @@
         roster: st.roster,
         rosterMeta,
         turnLog: global.NetTurnLog?.exportState?.() || null,
-        snapshot: st.exportMatchSnapshot ? st.exportMatchSnapshot() : null
+        snapshot: st.exportMatchSnapshot ? st.exportMatchSnapshot(snapOpts) : null
       };
     }
 
-    _captureNetSnap() {
+    _captureNetSnap(snapOpts = { includeFlipBook: false }) {
       const mc = global.MemoryCardManager;
       const id = mc?.getActiveMatchId?.('polyeris');
-      return Object.assign({ id, game: 'polyeris' }, this._buildPolyerisSavePayload());
+      return Object.assign({ id, game: 'polyeris' }, this._buildPolyerisSavePayload(null, snapOpts));
     }
 
     _applyRemoteSnapshot(saveOrSnap) {
       const st = global.PolyerisState, ren = global.PolyerisRenderer, mc = global.MemoryCardManager;
       const snap = saveOrSnap?.snapshot || saveOrSnap;
       const wasStarted = !!st?.gameStarted;
-      if (!st || !snap || !st.importMatchSnapshot?.(snap)) return false;
+      const preserveFlip = !(snap?.flipBook && snap.flipBook.base);
+      if (!st || !snap || !st.importMatchSnapshot?.(snap, { preserveFlipBook: preserveFlip })) return false;
       global.PolyerisNPC?.cancel?.();
       if (saveOrSnap?.presetName) st._remotePresetName = saveOrSnap.presetName;
       if (saveOrSnap?.id) {
@@ -459,11 +460,20 @@
       const snapWrap = msg?.snap;
       const st = global.PolyerisState, mc = global.MemoryCardManager;
       if (!st || !snapWrap?.snapshot) return false;
-      global.NetTurnLog?.reset?.(msg.matchId, 'polyeris');
-      if (msg.matchId) mc?.setActiveMatchId?.(msg.matchId, 'polyeris');
+      const saveId = msg.resolvedSaveId || msg.matchId || null;
+      global.NetTurnLog?.reset?.(saveId, 'polyeris');
+      if (saveId) {
+        mc?.setActiveMatchId?.(saveId, 'polyeris');
+        mc?.setSelectedMatchId?.(saveId, 'polyeris');
+        this._armedMatchId = saveId;
+      }
       st.gameStarted = false;
-      this._applyRemoteSnapshot(snapWrap);
-      this.saveActivePolyerisMatch?.();
+      this._applyRemoteSnapshot(Object.assign({}, snapWrap, saveId ? { id: saveId } : {}));
+      const saved = this.saveActivePolyerisMatch?.();
+      if (saved?.id) {
+        this._armedMatchId = saved.id;
+        mc?.setSelectedMatchId?.(saved.id, 'polyeris');
+      }
       return true;
     }
 
@@ -522,13 +532,31 @@
       }
 
       const armed = this._armedMatchId ? mc?.getSaveById?.(this._armedMatchId, 'polyeris') : null;
-      if (armed && armed.matchType !== 'Draft' && armed.snapshot) {
+      if (armed && armed.matchType !== 'Draft' && !armed.isLobbyPlaceholder && armed.snapshot) {
         if (armed.matchType === 'Guest') {
           if (!net || net.role !== 'guest' || !net.isHostOnline?.()) { global.AudioSynth?.playCancel?.(); return; }
           if (net.pendingMatchStartSnap) { net.enterLoadedMatch?.(); return; }
         }
         this._resumeSavedMatch(armed);
         return;
+      }
+      if (armed && armed.isLobbyPlaceholder) {
+        if (armed.matchType === 'Guest') {
+          if (net?.pendingMatchStartSnap) { net.enterLoadedMatch?.(); return; }
+          global.AudioSynth?.playCancel?.();
+          global.GameState?.showToast?.('⏳ Waiting for Host to start the match...');
+          return;
+        }
+        if (armed.matchType === 'Host') {
+          if (armed.presetId) st.applyPreset?.(armed.presetId);
+          if (armed.settings) st.settings = Object.assign({}, st.settings, armed.settings);
+          if (Array.isArray(armed.roster) && armed.roster.length === 6) st.roster = JSON.parse(JSON.stringify(armed.roster));
+          if (net?.openSavedOnlineRoom && (net.role !== 'host' || String(net.roomCode || '').toUpperCase() !== String(armed.roomCode || '').toUpperCase())) {
+            net.openSavedOnlineRoom(armed, { gameId: 'polyeris', openCanvas: false, autoSyncOnConnect: false });
+          }
+          this._executeNewMatchLaunch(armed.matchName || armed.name || 'Polyeris Match', armed);
+          return;
+        }
       }
 
       if (net?.role === 'guest' && net?.isConnected?.()) {
@@ -593,7 +621,7 @@
       }
       global.NetTurnLog?.reset?.(saved?.id || mc?.getActiveMatchId?.('polyeris'), 'polyeris');
       if (net?.role === 'host' && net.isConnected()) {
-        net.broadcastMatchStartInit?.({ gameId: 'polyeris', snap: this._captureNetSnap() });
+        net.broadcastMatchStartInit?.({ gameId: 'polyeris', snap: this._captureNetSnap({ includeFlipBook: true }) });
       }
 
       this.closeSetupMenu();
@@ -990,7 +1018,7 @@
       if (st?.pendingEmergencyRescue) { rules?.declineEmergencyRescue?.(st); global.PolyerisRenderer?._afterActionCleanup?.(); return; }
       if (st?.pendingPromotion) { rules?.executePromotion?.(null, null, st); global.PolyerisRenderer?._afterActionCleanup?.(); return; }
       const curP = st?.getCurrentPlayer?.();
-      if (st?.gameStarted && !st.gameOver && curP && !curP.isNpc && st.turnHistory?.length > 0) {
+      if (st?.gameStarted && !st.gameOver && curP && !curP.isNpc && st.hasFlipBookHistory?.()) {
         global.PolyerisRenderer?.stepFlipBookBackward?.();
         return;
       }
@@ -1089,12 +1117,12 @@
         );
         const canEnterFlipBook = !!(
           canAct && !promoOpen && !recruitOpen && !hasCancel &&
-          Array.isArray(st.turnHistory) && st.turnHistory.length > 0
+          st.hasFlipBookHistory?.()
         );
 
         if (this.leftButtons[0]) {
           if (hasLogNext || busy) this.leftButtons[0].ghost = true;
-          else if (inFlipBook) this.leftButtons[0].ghost = (ren.flipBookIdx <= 0);
+          else if (inFlipBook) this.leftButtons[0].ghost = !ren.canStepFlipBookBackward?.();
           else if (hasCancel) this.leftButtons[0].ghost = false;
           else this.leftButtons[0].ghost = !canEnterFlipBook;
         }
@@ -1104,10 +1132,11 @@
         const canEnd = !!(canAct && (promoOpen || recruitOpen || hasStaged));
 
         const isCaptureFx = !!global.PolyerisTurnFX?.isCaptureFunnelActive?.();
+        const isRotating = !!ren?.isRotating?.();
         if (this.rightButtons[0]) this.rightButtons[0].ghost = false; // Turn / P#
         if (this.rightButtons[1]) {
           this.rightButtons[1].inert = busy;
-          this.rightButtons[1].ghost = inFlipBook ? false : (!st.gameStarted || promoOpen || (busy && !isCaptureFx)); // P# Cap:
+          this.rightButtons[1].ghost = inFlipBook ? false : (!st.gameStarted || promoOpen || (busy && !isCaptureFx && !isRotating)); // P# Cap:
         }
         if (this.rightButtons[2]) this.rightButtons[2].ghost = !canRec; // Recruit
         if (this.rightButtons[3]) this.rightButtons[3].ghost = !canTarget; // Target / Check / Pair

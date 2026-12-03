@@ -315,7 +315,7 @@
     const mc = global.MemoryCardManager;
     const armedSave = this.getArmedSavedMatch ? this.getArmedSavedMatch() : null;
 
-    if (armedSave && armedSave.matchType !== 'Draft') {
+    if (armedSave && armedSave.matchType !== 'Draft' && !armedSave.isLobbyPlaceholder && armedSave.matchStarted !== false) {
       if (armedSave.matchType === 'Guest') {
         if (!net || net.role !== 'guest' || !net.isHostOnline?.()) {
           global.AudioSynth?.playCancel?.();
@@ -359,6 +359,27 @@
       mc?.restorePuzzleState?.(armedSave);
       global.GameState?.showToast?.(`✦ Entered "${armedSave.matchName || armedSave.name || 'Local Match'}"`);
       return;
+    }
+
+    if (armedSave && armedSave.isLobbyPlaceholder) {
+      if (armedSave.matchType === 'Guest') {
+        if (net?.pendingMatchStartSnap) {
+          this.clearArmedDraft();
+          this.isMatchActive = true;
+          net.enterLoadedMatch?.();
+          return;
+        }
+        global.AudioSynth?.playCancel?.();
+        global.GameState?.showToast?.('⏳ Waiting for Host to start the match...');
+        return;
+      }
+      if (armedSave.matchType === 'Host') {
+        this.config.lobbyMode = 'Online';
+        this.config.pendingRoomCode = armedSave.roomCode || '';
+        this.config.playerCount = armedSave.playerCount || this.config.playerCount;
+        this._executeNewMatchLaunch(armedSave.matchName || armedSave.name || 'Online Match', armedSave);
+        return;
+      }
     }
 
     if (net?.role === 'guest' && net?.isConnected?.()) {

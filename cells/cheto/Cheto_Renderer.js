@@ -14,7 +14,14 @@
   'use strict';
 
   class ChetoRendererClass {
-    constructor() {}
+    constructor() {
+      this._spriteCache = new Map();
+      this._maxCacheEntries = 256;
+    }
+
+    clearSpriteCache() {
+      this._spriteCache.clear();
+    }
 
     /**
      * Renders a reference board tile hexagon (pointy-top) matching standard board tile styling.
@@ -201,13 +208,57 @@
       return { canvas: this._ghostCanvas, ctx: this._ghostCtx };
     }
 
+    _getOrBuildSprite(pieceKey, piece, cfg, data, geom, spriteR) {
+      const rawShape = cfg.activeBaseShape || 'hexagon';
+      const baseShape = data.normalizeShapeKey ? data.normalizeShapeKey(rawShape) : (rawShape === 'octagon' ? 'octogram' : rawShape);
+      const baseOrient = cfg.baseOrientation || 'pointy';
+      const baseRatio = (cfg.baseSizes && cfg.baseSizes[baseShape] !== undefined) ? cfg.baseSizes[baseShape] : 0.84;
+      const emblemRatio = cfg.emblemRadius ?? 0.54;
+      const steps = Math.max(1, Math.round(cfg.borderSteps ?? 3));
+      const stepRatio = cfg.borderStepThicknessRatio ?? 0.028;
+      const stepDec = cfg.borderStepDecrement ?? 0.30;
+      const octoInner = cfg.octogramInnerRatio ?? 0.45;
+      const isTomb = (cfg.tombstoned || cfg.tombStone) ? 1 : 0;
+      const omitBase = cfg.omitBaseShape ? 1 : 0;
+      const bard = cfg.bardMode ? 1 : 0;
+      const symHex = cfg.symbolColor ? data.getColorHex(cfg.symbolColor) : data.getColorHex(cfg.chetoColor);
+
+      const key = `${pieceKey}|${baseShape}|${baseOrient}|${symHex}|${isTomb}|${omitBase}|${bard}|${spriteR}|${baseRatio}|${emblemRatio}|${steps}|${stepRatio}|${stepDec}|${octoInner}`;
+      const cached = this._spriteCache.get(key);
+      if (cached) return cached;
+      if (typeof document === 'undefined') return null;
+
+      const baseR = Math.max(4, baseRatio * spriteR);
+      const emblemR = Math.max(3, emblemRatio * spriteR);
+      const stepW = Math.max(0.75, stepRatio * spriteR);
+      const halfPx = Math.max(8, Math.ceil(Math.max(baseR, emblemR) + steps * stepW + 8));
+      const sizePx = halfPx * 2;
+
+      const canvas = document.createElement('canvas');
+      canvas.width = sizePx;
+      canvas.height = sizePx;
+      const sCtx = canvas.getContext('2d');
+      if (!sCtx) return null;
+
+      sCtx.save();
+      sCtx.globalAlpha = 1.0;
+      sCtx.setTransform(1, 0, 0, 1, halfPx, halfPx);
+      this._drawChetoAtOrigin(sCtx, spriteR, piece, cfg, data, geom);
+      sCtx.restore();
+
+      if (this._spriteCache.size >= this._maxCacheEntries) {
+        const firstKey = this._spriteCache.keys().next().value;
+        if (firstKey !== undefined) this._spriteCache.delete(firstKey);
+      }
+      const entry = { canvas, halfPx, spriteR };
+      this._spriteCache.set(key, entry);
+      return entry;
+    }
+
     /**
      * Renders a complete CheTo centered at (x, y), scaled proportionally to tileRadius.
-     * - Base player-shape & Emblem circle center are filled solid black (100%).
-     * - Base inward steps & Emblem outward steps share the unified CheTo color (step 1 = 100%).
-     * - Symbol shapes fill solid 100% in the unified CheTo color with no border steps.
-     * - When ctx.globalAlpha < 1, composites the full CheTo at 100% onto an offscreen buffer
-     *   first so internal parts ghost together cleanly as one unified piece.
+     * - Pre-composites each unique (piece, shape, orient, color, bard, tombstone, tier) onto a
+     *   cached offscreen sprite so board rendering is 1 drawImage() per CheTo (opaque & ghosted).
      */
     renderCheto(ctx, x, y, tileRadius, pieceKey, overrideCfg = null) {
       if (!ctx || tileRadius <= 0) return;
@@ -222,6 +273,20 @@
       const alpha = ctx.globalAlpha ?? 1.0;
       if (alpha <= 0.001) return;
 
+      const tr = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
+      const txScale = tr ? Math.max(Math.hypot(tr.a, tr.b), Math.hypot(tr.c, tr.d)) : 1;
+      const screenR = tileRadius * Math.max(0.5, txScale || 1);
+      const spriteR = screenR <= 56 ? 64 : (screenR <= 112 ? 128 : (screenR <= 200 ? 192 : 0));
+
+      if (spriteR > 0) {
+        const sprite = this._getOrBuildSprite(pieceKey, piece, cfg, data, geom, spriteR);
+        if (sprite) {
+          const drawHalf = sprite.halfPx * (tileRadius / sprite.spriteR);
+          ctx.drawImage(sprite.canvas, x - drawHalf, y - drawHalf, drawHalf * 2, drawHalf * 2);
+          return;
+        }
+      }
+
       if (alpha < 0.999) {
         const rawShape = cfg.activeBaseShape || 'hexagon';
         const baseShape = data.normalizeShapeKey ? data.normalizeShapeKey(rawShape) : (rawShape === 'octagon' ? 'octogram' : rawShape);
@@ -233,8 +298,6 @@
         const stepW = Math.max(0.75, (cfg.borderStepThicknessRatio ?? 0.028) * tileRadius);
         const clipExtent = Math.ceil(Math.max(baseR, emblemR) + steps * stepW + 10);
 
-        const tr = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
-        const txScale = tr ? Math.max(Math.hypot(tr.a, tr.b), Math.hypot(tr.c, tr.d)) : 1;
         const renderScale = Math.max(1, Math.min(4, txScale || 1));
         const halfPx = Math.max(4, Math.ceil(clipExtent * renderScale));
         const buf = this._getGhostBuffer(halfPx * 2);

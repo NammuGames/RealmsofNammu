@@ -286,7 +286,8 @@
         addSlidingRays(math.ADJ_DIRS);
         // Castling (always active; unmoved Rook + unmoved King in home zone, not in Check, destinations vacant)
         if (!isStep2 && !moving.hasMoved) {
-          const cfgs = math.getCastlingConfigs?.(player.homeZone) || [];
+          const isFull = state.isFullBoard ? state.isFullBoard() : (state.settings?.fullBoard !== false);
+          const cfgs = math.getCastlingConfigs?.(player.homeZone, isFull) || [];
           for (let ci = 0; ci < cfgs.length; ci++) {
             const cfg = cfgs[ci];
             if (fromKey !== cfg.rookFromKey) continue;
@@ -459,7 +460,7 @@
           capturedPoints += state.getPieceValue(tgt.piece.type);
           if (tgt.bard) {
             capturedPieces.push(tgt.bard);
-            capturedPoints += state.getPieceValue(tgt.bard.type);
+            capturedPoints += state.getPieceValue(tgt.bard.type) + 1;
           }
         }
         state.board.delete(move.toKey);

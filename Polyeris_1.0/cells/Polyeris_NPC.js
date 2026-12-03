@@ -80,7 +80,7 @@
             score += state.getPieceValue(capCell.bard.type) * 18;
           } else {
             score += state.getPieceValue(capCell.piece.type) * 18;
-            if (capCell.bard) score += state.getPieceValue('bard') * 18;
+            if (capCell.bard) score += (state.getPieceValue('bard') + 1) * 18;
           }
         }
       }

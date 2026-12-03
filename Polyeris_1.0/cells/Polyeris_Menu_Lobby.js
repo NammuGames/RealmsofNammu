@@ -113,15 +113,27 @@
     global.RoomStatCanvas?.open?.({ origin: originId });
   };
 
-  Proto._startGuestSearchingCanvas = function(code, originId = 'polyeris-pod-lobby-join') {
-    const net = global.NetworkP2PManager, st = global.PolyerisState;
+  Proto._startGuestSearchingCanvas = async function(code, originId = 'polyeris-pod-lobby-join') {
+    const net = global.NetworkP2PManager, st = global.PolyerisState, mc = global.MemoryCardManager;
     if (!net || !st) { global.AudioSynth?.playCancel?.(); return; }
     const clean = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
     if (clean.length < 4) return;
+    const hadStartedOrLocked = !!(this.getArmedSavedMatch?.() || st._namesLockedInMatch);
+    if (net.role === 'host') {
+      await net.closeRoomAndSave?.({ skipSave: !st.gameStarted });
+    } else if (net.role === 'guest' || net.searchingCode) {
+      await net.leaveRoom?.();
+    }
+    this._armedMatchId = null;
+    mc?.setSelectedMatchId?.(null, 'polyeris');
+    mc?.setActiveMatchId?.(null, 'polyeris');
+    st.matchName = '';
+    if (st.config) { st.config.pendingMatchName = ''; st.config.pendingRoomCode = ''; }
+    if (hadStartedOrLocked) st.resetRoster?.();
     net._awaitingEnterMatch = false;
     const transferCount = net.getLocalRoomTransferCount?.('polyeris') || 1;
     net.joinRoom(clean, { gameId: 'polyeris', keepSearching: true, localPlayerCount: transferCount }).catch(() => {});
-    global.RoomStatCanvas?.open?.({ origin: originId });
+    global.RoomStatCanvas?.open?.({ origin: originId, mode: 'lobby', savedMatch: null });
   };
 
   // ── 1. LOBBY COLUMN ("Lobby") ─────────────────────────────────────────────
@@ -203,20 +215,16 @@
                 type: 'base', id: 'lobby-host', title: 'Host', color: '#10f000',
                 onClick: () => self._startHostRoomStatCanvas('polyeris-pod-lobby-host')
               }),
-      isStartedSave
-        ? { type: 'base', id: 'lobby-join', title: 'Join', color: '#953ffd', ghost: true, isReadOnly: true }
-        : (isHosting
-            ? { type: 'base', id: 'lobby-join', title: 'Join', color: '#3d6eff', ghost: true, isReadOnly: true }
-            : {
-                type: 'base', id: 'lobby-join', title: 'Join', color: '#3d6eff',
-                onClick: () => {
-                  if (!net?.joinRoom) { global.AudioSynth?.playCancel?.(); return; }
-                  self.openTextPopup({
-                    title: 'Enter Room Code', initialValue: '', maxLength: 4, uppercase: true,
-                    onConfirm: (code) => { self._startGuestSearchingCanvas(code, 'polyeris-pod-lobby-join'); }
-                  });
-                }
-              })
+      {
+        type: 'base', id: 'lobby-join', title: 'Join', color: '#3d6eff',
+        onClick: () => {
+          if (!net?.joinRoom) { global.AudioSynth?.playCancel?.(); return; }
+          self.openTextPopup({
+            title: 'Enter Room Code', initialValue: '', maxLength: 4, uppercase: true,
+            onConfirm: (code) => { self._startGuestSearchingCanvas(code, 'polyeris-pod-lobby-join'); }
+          });
+        }
+      }
     ];
 
     this.renderColumn('Lobby', items);

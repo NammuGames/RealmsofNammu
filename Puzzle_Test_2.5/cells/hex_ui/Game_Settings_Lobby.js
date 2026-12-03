@@ -95,18 +95,30 @@
     }
   };
 
-  Proto._startGuestSearchingCanvas = function(code, originId = 'pod-base-mp-join') {
-    const net = global.NetworkP2PManager;
+  Proto._startGuestSearchingCanvas = async function(code, originId = 'pod-base-mp-join') {
+    const net = global.NetworkP2PManager, mc = global.MemoryCardManager;
     if (!net) { global.GameState?.showToast?.('⚠️ Online P2P only active inside Nammu Hub.'); return; }
     const cleanCode = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
     if (cleanCode.length < 4) return;
+    if (net.role === 'host') {
+      await net.closeRoomAndSave?.({ skipSave: !global.GameState?.matchStarted });
+    } else if (net.role === 'guest' || net.searchingCode) {
+      await net.leaveRoom?.();
+    }
+    this.clearArmedDraft?.();
+    this.selectedSavedMatchId = null;
+    mc?.setSelectedMatchId?.(null, 'puzzle');
+    mc?.setActiveMatchId?.(null, 'puzzle');
+    this.config.pendingMatchName = '';
+    this.config.pendingRoomCode = '';
+    this._namesLockedInMatch = false;
     this._joinRoomCode = cleanCode;
     this.config.lobbyMode = 'Online';
     net._awaitingEnterMatch = false;
     const transferCount = net.getLocalRoomTransferCount?.('puzzle') || 1;
     net.joinRoom(cleanCode, { keepSearching: true, localPlayerCount: transferCount }).catch(() => {});
     if (global.RoomStatCanvas?.open) {
-      global.RoomStatCanvas.open({ origin: originId });
+      global.RoomStatCanvas.open({ origin: originId, mode: 'lobby', savedMatch: null });
     }
   };
 
@@ -166,7 +178,18 @@
           }
         },
         hostOrRoomPod,
-        { type: 'base', id: 'mp-join', title: 'Join', color: '#953ffd', ghost: true, isReadOnly: true }
+        {
+          type: 'base', id: 'mp-join', title: 'Join', color: '#3d6eff',
+          onClick: () => {
+            if (!net) { global.GameState?.showToast?.('⚠️ Online P2P only active inside Nammu Hub.'); return; }
+            if (global.GameSettingsRenamePopup?.openRoomCode) {
+              global.GameSettingsRenamePopup.openRoomCode('', (enteredCode) => {
+                if (!enteredCode) return;
+                self._startGuestSearchingCanvas(enteredCode, 'pod-base-mp-join');
+              }, { originNode: 'pod-base-mp-join' });
+            }
+          }
+        }
       ];
 
       this.renderColumn('Lobby', true, items);
@@ -204,20 +227,18 @@
             type: 'base', id: 'mp-host', title: 'Host', color: '#10f000',
             onClick: () => self._startHostRoomStatCanvas('pod-base-mp-host')
           },
-      isHosting
-        ? { type: 'base', id: 'mp-join', title: 'Join', color: '#3d6eff', ghost: true, isReadOnly: true }
-        : {
-            type: 'base', id: 'mp-join', title: 'Join', color: '#3d6eff',
-            onClick: () => {
-              if (!net) { global.GameState?.showToast?.('⚠️ Online P2P only active inside Nammu Hub.'); return; }
-              if (global.GameSettingsRenamePopup?.openRoomCode) {
-                global.GameSettingsRenamePopup.openRoomCode('', (enteredCode) => {
-                  if (!enteredCode) return;
-                  self._startGuestSearchingCanvas(enteredCode, 'pod-base-mp-join');
-                }, { originNode: 'pod-base-mp-join' });
-              }
-            }
+      {
+        type: 'base', id: 'mp-join', title: 'Join', color: '#3d6eff',
+        onClick: () => {
+          if (!net) { global.GameState?.showToast?.('⚠️ Online P2P only active inside Nammu Hub.'); return; }
+          if (global.GameSettingsRenamePopup?.openRoomCode) {
+            global.GameSettingsRenamePopup.openRoomCode('', (enteredCode) => {
+              if (!enteredCode) return;
+              self._startGuestSearchingCanvas(enteredCode, 'pod-base-mp-join');
+            }, { originNode: 'pod-base-mp-join' });
           }
+        }
+      }
     ];
 
     this.renderColumn('Lobby', true, items);

@@ -550,30 +550,42 @@
   // 5. LIVE TURN EXECUTION, PROMOTION, RECRUITMENT & CHECKMATE LOOP
   // ========================================================================
   Proto._beginTurnFlipCapture = function(state) {
-    if (global.PolyerisState === state && state.gameStarted && !state._pendingFlipBefore) {
-      state._pendingFlipBefore = state.captureFlipSnap?.() || null;
-      state._pendingFlipPath = null;
+    if (global.PolyerisState === state && state.gameStarted) {
+      if (state._turnFlipStartCount === null || state._turnFlipStartCount === undefined) {
+        state._turnFlipStartCount = state.flipBook?.entries?.length || 0;
+      }
+      if (!state._pendingTurnHead) {
+        state._pendingTurnHead = state.captureCompactHead?.() || null;
+      }
     }
   };
 
-  Proto._commitCompletedTurn = function(state) {
-    if (global.PolyerisState === state && state.gameStarted && state._pendingFlipBefore) {
-      if (!Array.isArray(state.turnHistory)) state.turnHistory = [];
-      state.turnHistory.push({
-        beforeSnap: state._pendingFlipBefore,
-        pathEntry: state._pendingFlipPath ? JSON.parse(JSON.stringify(state._pendingFlipPath)) : null
-      });
-      if (state.turnHistory.length > 240) state.turnHistory.shift();
+  Proto._commitFlipFrame = function(state, isSkip = false) {
+    if (global.PolyerisState !== state || !state.gameStarted) return;
+    if (isSkip) {
+      state.recordFlipBookTurn?.(null, true);
+      return;
     }
-    state._pendingFlipBefore = null;
-    state._pendingFlipPath = null;
+    if (state._pendingTurnHead) {
+      state.recordFlipBookTurn?.(state._pendingTurnHead, false);
+      state._pendingTurnHead = null;
+    }
+  };
 
+  Proto._finalizeLocalTurnHandoff = function(state) {
+    const startIdx = state._turnFlipStartCount;
+    state._turnFlipStartCount = null;
     if (state._replayingRemoteTurn) {
       state._pendingTurnAction = null;
       state._turnLogCaptured = false;
       return;
     }
     if (global.PolyerisState === state && state.gameStarted) {
+      if (typeof startIdx === 'number' && Array.isArray(state.flipBook?.entries)) {
+        state._lastTurnFlipDelta = state.flipBook.entries.slice(startIdx);
+      } else {
+        state._lastTurnFlipDelta = null;
+      }
       if (state._pendingTurnAction && global.NetTurnLog?.recordPolyerisAction) {
         global.NetTurnLog.recordPolyerisAction(
           state._pendingTurnAction,
@@ -812,20 +824,36 @@
     if (state.gameOver || !state.turnOrder.length) return { turnStatus: 'game_over' };
     this._advancingDepth = (this._advancingDepth || 0) + 1;
     try {
-      const len = state.turnOrder.length;
-      for (let step = 1; step <= len; step++) {
-        const nextIdx = (state.turnCursor + step) % len;
-        const slot = state.turnOrder[nextIdx];
-        const p = state.getPlayer(slot);
-        if (p && !p.eliminated) {
-          state.turnCursor = nextIdx;
-          state.turnNumber++;
-          const res = this.evaluateTurnStart(slot, state);
-          if (this._advancingDepth === 1) this._commitCompletedTurn(state);
-          return res;
+      if (this._advancingDepth === 1 && global.PolyerisState === state && state.gameStarted) {
+        if (state._turnFlipStartCount === null || state._turnFlipStartCount === undefined) {
+          state._turnFlipStartCount = state.flipBook?.entries?.length || 0;
         }
+        // Commit the active player's turn BEFORE advancing turnNumber / evaluating next player
+        this._commitFlipFrame(state, false);
       }
-      return { turnStatus: 'game_over' };
+
+      const len = state.turnOrder.length;
+      let res = { turnStatus: 'game_over' };
+      let guard = 0;
+      while (guard++ < len + 1) {
+        state.turnNumber = (state.turnNumber || 1) + 1;
+        state.syncTurnCursorFromTurnNumber?.();
+        const slot = state.getCurrentSlot();
+        const p = state.getPlayer(slot);
+        if (!p || p.eliminated) {
+          this._commitFlipFrame(state, true);
+          continue;
+        }
+        // Start next player's turn window BEFORE checkmate capture so victim King loss belongs to victim's frame
+        if (global.PolyerisState === state && state.gameStarted) {
+          state._pendingTurnHead = state.captureCompactHead?.() || null;
+        }
+        res = this.evaluateTurnStart(slot, state);
+        break;
+      }
+
+      if (this._advancingDepth === 1) this._finalizeLocalTurnHandoff(state);
+      return res;
     } finally {
       this._advancingDepth = Math.max(0, (this._advancingDepth || 1) - 1);
     }
@@ -833,7 +861,10 @@
 
   Proto.evaluateTurnStart = function(slotIdx, state = this._state()) {
     const player = state.getPlayer(slotIdx);
-    if (!player || player.eliminated) return this.advanceTurn(state);
+    if (!player || player.eliminated) {
+      this._commitFlipFrame(state, true);
+      return this.advanceTurn(state);
+    }
 
     this.clearExpiredEnPassant(slotIdx, state);
     state.clearPastMovePathForOwner?.(slotIdx);
@@ -857,15 +888,16 @@
         state.gameOver = true;
         state.winnerSlot = null;
         state.endReason = 'stalemate';
+        state._pendingTurnHead = null;
         return { turnStatus: 'stalemate', activeSlot: slotIdx };
       }
 
-      // CHECKMATE: Treat King as captured -> +9 pts (+11 if paired with Bard) per unique threatening player
+      // CHECKMATE: Treat King as captured -> +9 pts (+12 if paired with Bard, incl. +1 pair bonus) per unique threatening player
       const kingKey = state.findKingTile(slotIdx);
       if (kingKey) {
         const kCell = state.getCell(kingKey);
         const hasPairedBard = !!(kCell?.bard && !kCell.bard.tombStone);
-        const rewardPerPlayer = state.getPieceValue('king') + (hasPairedBard ? state.getPieceValue('bard') : 0);
+        const rewardPerPlayer = state.getPieceValue('king') + (hasPairedBard ? (state.getPieceValue('bard') + 1) : 0);
         const recipientSlots = [];
         for (let i = 0; i < state.players.length; i++) {
           const opp = state.players[i];
@@ -909,10 +941,24 @@
           }
         }
         if (queenKey) {
-          const promotedKing = state.getCell(queenKey).piece;
+          const qCell = state.getCell(queenKey);
+          const promotedKing = qCell.piece;
+          const hadPairedBard = !!(qCell.bard && !qCell.bard.tombStone);
           promotedKing.type = 'king';
           promotedKing.hasMoved = true;
           this.applyKingMigration(slotIdx, queenKey, state);
+          if (global.PolyerisState === state) {
+            const succOwner = state.getPlayer(slotIdx);
+            if (!Array.isArray(state._pendingCheckmateCaptures)) state._pendingCheckmateCaptures = [];
+            state._pendingCheckmateCaptures.push({
+              kind: 'queen_succession',
+              key: queenKey,
+              victimSlot: slotIdx,
+              bardMode: hadPairedBard,
+              owner: succOwner ? Object.assign({}, succOwner) : null,
+              colorHex: succOwner ? state.getColorHex(succOwner.colorKey) : '#fff700'
+            });
+          }
           continue; // Immediately run check/checkmate evaluation on the new King
         }
       }
@@ -923,11 +969,12 @@
         const openTiles = this.getValidHomePlacementTiles('king', slotIdx, state);
         if (openTiles.length > 0) {
           state.pendingEmergencyRescue = { ownerSlot: slotIdx, cost: rescueCost, pieceType: 'king', validTiles: openTiles };
+          state.syncDerivedState?.(this);
           return { turnStatus: 'emergency_rescue', activeSlot: slotIdx };
         }
       }
 
-      // No King, no Queen/un-threatened Emergency succession -> eliminate player
+      // No King, no Queen/un-threatened Emergency succession -> eliminate player on their turn frame
       return this._eliminateAndAdvance(slotIdx, state);
     }
 
@@ -960,18 +1007,24 @@
           if (cell.piece && cell.piece.owner === slotIdx) state.board.delete(k);
         }
       }
+      state.syncDerivedState?.(this);
     }
+
+    // Commit this player's elimination turn frame (- King, no + King -> Tombstone by calculation)
+    this._commitFlipFrame(state, false);
 
     const alive = state.players.filter(p => !p.eliminated);
     if (alive.length <= 1) {
       state.gameOver = true;
       state.winnerSlot = alive.length === 1 ? alive[0].slotIdx : null;
       state.endReason = 'last_standing';
-      if (!this._advancingDepth) this._commitCompletedTurn(state);
+      if (!this._advancingDepth) this._finalizeLocalTurnHandoff(state);
       return { turnStatus: 'game_over', winnerSlot: state.winnerSlot };
     }
 
-    return this.advanceTurn(state);
+    const res = this.advanceTurn(state);
+    if (!this._advancingDepth) this._finalizeLocalTurnHandoff(state);
+    return res;
   };
 
   if (global.ROLL_CALL) {

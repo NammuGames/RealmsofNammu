@@ -13,7 +13,7 @@
 
   const DEFAULT_CONFIG = {
     emblemSize: 92,
-    emblemSpacing: 386,
+    emblemSpacing: 408,
     chevronSize: 144,
     chevronSpacing: 562
   };

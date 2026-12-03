@@ -378,7 +378,7 @@
 
     const list = this.config.presets;
     const activeIdx = Math.max(0, Math.min((list?.length || 1) - 1, this.config.activePresetIndex || 0));
-    const curPreset = (armedDraft && this.armedDraftPreset) || (list && list[activeIdx]) || list?.[0] || {};
+    const curPreset = (armedDraft && (this.armedDraftPreset || armedDraft.presetSnapshot)) || (list && list[activeIdx]) || list?.[0] || {};
     const m = curPreset.match || (this.config.matchPresets ? (this.config.matchPresets[this.config.activeMatchPresetIndex] || this.config.matchPresets[0]) : {});
     const l = curPreset.luck || (this.config.luckPresets ? (this.config.luckPresets[this.config.activeLuckPresetIndex] || this.config.luckPresets[0]) : {});
     const b = curPreset.blight || (this.config.blightPresets ? (this.config.blightPresets[this.config.activeBlightPresetIndex] || this.config.blightPresets[0]) : {});
@@ -391,9 +391,9 @@
       return;
     }
 
-    const isOnline = !!(net?.isConnected?.() || this.config.lobbyMode === 'Online');
-    const totalPlayers = (net?.role === 'host' && seats.length > 0) ? seats.length : this.config.playerCount;
-    const roomCode = isOnline ? (net?.roomCode || (this.getPendingRoomCode ? this.getPendingRoomCode() : (mc?.generateUniqueRoomCode?.() || '4K9P'))) : '';
+    const isOnline = !!(net?.isConnected?.() || this.config.lobbyMode === 'Online' || (armedDraft?.isLobbyPlaceholder && armedDraft.matchType === 'Host'));
+    const totalPlayers = (net?.role === 'host' && seats.length > 0) ? seats.length : (armedDraft?.playerCount || this.config.playerCount);
+    const roomCode = isOnline ? (armedDraft?.roomCode || net?.roomCode || (this.getPendingRoomCode ? this.getPendingRoomCode() : (mc?.generateUniqueRoomCode?.() || '4K9P'))) : '';
     const matchName = String(resolvedMatchName || '').trim();
     const matchType = isOnline ? 'Host' : 'Local';
     const roleBadge = isOnline ? 'Host' : 'Player';
@@ -430,7 +430,9 @@
     this.close(async () => {
       if (isOnline && net) {
         net.matchName = matchName;
-        if (net.role !== 'host') {
+        if (armedDraft?.isLobbyPlaceholder && (net.role !== 'host' || String(net.roomCode || '').toUpperCase() !== String(roomCode || '').toUpperCase())) {
+          try { await net.openSavedOnlineRoom?.(armedDraft, { gameId: 'puzzle', openCanvas: false, autoSyncOnConnect: false }); } catch {}
+        } else if (net.role !== 'host') {
           try { await net.hostRoom(roomCode, { matchName, localPlayerCount: this.config.playerCount }); } catch {}
         } else {
           net._broadcastRoster?.();

@@ -109,10 +109,11 @@
   };
 
   // ── PRE-MATCH ROOM LOCK PROTOCOL ──────────────────────────────────────────
-  proto.setRoomLocked = function(locked) {
+  proto.setRoomLocked = function(locked, lockMeta = null) {
     if (this.role !== 'host') return false;
     this.roomLocked = !!locked;
-    this._publishRoom?.({ type: 'ROOM_LOCK_STATE', roomLocked: this.roomLocked }, '*');
+    const msg = Object.assign({ type: 'ROOM_LOCK_STATE', roomLocked: this.roomLocked }, lockMeta || {});
+    this._publishRoom?.(msg, '*');
     this._broadcastRoster?.();
     this._notifyLobbyUpdate?.();
     return true;
@@ -270,7 +271,8 @@
         pending.reason || 'JOIN',
         pending.hostMaxSeq || 0,
         pending.seatOwners || null,
-        pending.snapSeq ?? null
+        pending.snapSeq ?? null,
+        pending.extraMeta || null
       );
       return true;
     }
@@ -296,6 +298,7 @@
     const code = String(save.roomCode || '').trim().toUpperCase();
     const mName = save.matchName || save.name || '';
     const roster = save.rosterMeta || {};
+    const isStarted = !!(save.matchStarted && !save.isLobbyPlaceholder);
     const openCanvas = !!opts.openCanvas;
     const origin = opts.origin || 'btn-nav-menu';
 
@@ -318,14 +321,14 @@
         this.matchName = mName;
         this.hostPeerId = myId;
         this.roomLocked = true;
-        this.matchStarted = true;
+        this.matchStarted = isStarted;
         this._openingRoomCode = code || '__pending__';
         this.hydrateSavedRoster?.({
           hostPeerId: myId,
           seatOwners: savedOwners,
           roomSeats: savedSeats,
           peers: savedPeers,
-          matchStarted: true
+          matchStarted: isStarted
         });
         if (!this.seatOwners?.length) {
           const pCnt = Math.max(1, save.playerCount || 1);
@@ -335,7 +338,7 @@
         const hostPromise = this.hostRoom(code || null, {
           gameId: gid,
           matchName: mName,
-          matchStarted: true,
+          matchStarted: isStarted,
           roomLocked: true,
           seatOwners: this.seatOwners.slice(),
           roomSeats: savedSeats.length ? savedSeats : this.roomSeats,
@@ -345,7 +348,7 @@
           this._openingRoomCode = '';
           if (this.role === 'host') {
             this._broadcastRoster?.();
-            if (opts.autoSyncOnConnect && this.getActiveGameAdapter(gid).isMatchStarted()) {
+            if (isStarted && opts.autoSyncOnConnect && this.getActiveGameAdapter(gid).isMatchStarted()) {
               this.syncFullState?.('MATCH_RESUME');
             }
           }
@@ -360,7 +363,7 @@
         return hostPromise;
       }
 
-      if (opts.autoSyncOnConnect) {
+      if (isStarted && opts.autoSyncOnConnect) {
         setTimeout(() => {
           if (this.role === 'host' && this.getActiveGameAdapter(gid).isMatchStarted()) {
             this.syncFullState?.('MATCH_RESUME');
@@ -385,14 +388,15 @@
       this.roomCode = code;
       this.role = 'guest';
       this.hostOnline = false;
-      this.matchStarted = true;
-      this._awaitingEnterMatch = true;
+      this.roomLocked = true;
+      this.matchStarted = isStarted;
+      this._awaitingEnterMatch = isStarted;
       this.hydrateSavedRoster?.({
         hostPeerId: roster.hostPeerId || null,
         seatOwners: roster.seatOwners || save.seatOwners || [],
         roomSeats: roster.roomSeats || save.roomSeats || [],
         peers: roster.peers || save.peers || [],
-        matchStarted: true
+        matchStarted: isStarted
       });
       const localCount = this.getActiveGameAdapter(gid)?.getLocalPlayerCount?.() || save.playerCount || 1;
       this.joinRoom(code, { gameId: gid, keepSearching: true, localPlayerCount: localCount }).catch(() => {});

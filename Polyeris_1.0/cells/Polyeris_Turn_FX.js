@@ -14,7 +14,7 @@
   const H1_SEC = () => global.H_TIMING?.BEAT_SEC ?? (Math.pow(12, 8) / 1420405751.768);
   const H2_SEC = () => global.H_TIMING?.TWO_BEATS_SEC ?? (2 * H1_SEC());
   const H3_SEC = () => global.H_TIMING?.THREE_BEATS_SEC ?? (3 * H1_SEC());
-  const H6_SEC = () => global.H_TIMING?.SIX_BEATS_SEC ?? (6 * H1_SEC());
+  const H4_SEC = () => global.H_TIMING?.FOUR_BEATS_SEC ?? (4 * H1_SEC());
   const DRIFT_SPEED = () => global.H_TIMING?.DRIFT_PX_PER_SEC ?? (144 / H1_SEC());
 
   function nowMs() {
@@ -43,7 +43,7 @@
 
     isCaptureFunnelActive() {
       return !!(
-        (this.activeMove && this.activeMove.stage !== 'GLIDE') ||
+        (this.activeMove && this.activeMove.captureSpec && this.activeMove.capStage && this.activeMove.capStage !== 'WAIT') ||
         this.activeCheckmate ||
         this.captureSwarms.length > 0 ||
         this.activeFunnel
@@ -237,9 +237,9 @@
     _getGlideState(anim, now) {
       const wps = anim.waypoints;
       const n = anim.totalSteps;
-      if (anim.stage === 'DESPAWN') {
+      if (anim.glideDone) {
         const last = wps[wps.length - 1];
-        const t = Math.max(0, Math.min(1, (now - anim.despawnStartMs) / Math.max(16, anim.despawnMs)));
+        const t = anim.despawnStartMs ? Math.max(0, Math.min(1, (now - anim.despawnStartMs) / Math.max(16, anim.despawnMs))) : 1;
         return { q: last.q, r: last.r, rawStep: n, fadeAlpha: 1.0, ghostFadeAlpha: Math.max(0.0, 1.0 - t) };
       }
       const rawStep = Math.max(0, Math.min(n, (now - anim.glideStartMs) / Math.max(16, anim.stepMs)));
@@ -293,7 +293,7 @@
           const epPairedBard = !!(move.isEnPassant && capCell.bard && !capCell.bard.tombStone);
           const capType = epPairedBard ? capCell.bard.type : capCell.piece.type;
           const capBardMode = epPairedBard ? false : !!capCell.bard;
-          const capPts = (state.getPieceValue(capType) || 0) + (capBardMode ? (state.getPieceValue('bard') || 2) : 0);
+          const capPts = (state.getPieceValue(capType) || 0) + (capBardMode ? ((state.getPieceValue('bard') || 2) + 1) : 0);
           captureSpec = {
             key: capKey, q: capCoord.q, r: capCoord.r,
             pieceType: capType,
@@ -343,8 +343,13 @@
       const stepMs = (totalSteps * baseStepMs > maxMoveMs)
         ? (maxMoveMs / totalSteps)
         : baseStepMs;
-      const despawnSec = H6_SEC();
+      const despawnSec = H4_SEC();
       const captureRippleOffset = -0.20;
+      const startMs = nowMs();
+      const totalGlideMs = totalSteps * stepMs;
+      const despawnStartMs = captureSpec
+        ? (startMs + Math.max(0, totalGlideMs - 0.5 * baseStepMs))
+        : 0;
       this.activeMove = {
         move,
         fromKey: move.fromKey,
@@ -360,22 +365,28 @@
         waypoints,
         joints: this._extractBendWaypoints(waypoints, !!move.isStep2),
         totalSteps,
-        stage: 'GLIDE', // 'GLIDE' | 'DESPAWN' | 'ORBIT_DELAY' | 'FUNNEL'
-        glideStartMs: nowMs(),
+        stage: 'GLIDE', // 'GLIDE' | 'CAPTURE'
+        glideDone: false,
+        capStage: captureSpec ? 'WAIT' : 'NONE', // 'WAIT' | 'DESPAWN' | 'ORBIT_DELAY' | 'FUNNEL' | 'DONE'
+        glideStartMs: startMs,
         triggeredStep: 0,
         stepMs,
         showGhostTether: !!opts.showGhostTether,
         ghostAlpha: opts.ghostAlpha ?? 0.55,
         captureSpec,
-        despawnStartMs: 0,
+        despawnStartMs,
         despawnMs: despawnSec * 1000,
         despawnMaxRadius: 50,
         despawnRippleAtT: Math.max(0.5, Math.min(1.0, 1.0 + (captureRippleOffset / Math.max(0.1, despawnSec)))),
         despawnRippleFired: false,
         orbitDelayStartMs: 0,
-        orbitDelayMs: H6_SEC() * 1000,
+        orbitDelayMs: H3_SEC() * 1000,
         onComplete
       };
+      if (captureSpec && startMs >= despawnStartMs) {
+        this.activeMove.capStage = 'DESPAWN';
+        this._autoFocusCapButton(captureSpec.recipientSlot);
+      }
     }
 
     _autoFocusCapButton(slotIdx) {
@@ -527,8 +538,22 @@
         return;
       }
       const next = this._checkmateQueue.shift();
+      if (next.kind === 'queen_succession') {
+        this.activeCheckmate = null;
+        this.playRecruitCommit({
+          ownerSlot: next.victimSlot,
+          tileKey: next.key,
+          chosenType: 'king',
+          bardMode: !!next.bardMode,
+          isEmergencyRescue: true,
+          isQueenSuccession: true
+        }, () => {
+          this._startNextCheckmate();
+        }, { playFullSpawn: true });
+        return;
+      }
       const coord = math ? math.parseKey(next.key) : { q: 0, r: 0 };
-      const despawnSec = H6_SEC();
+      const despawnSec = H4_SEC();
       this._autoFocusCapButton(next.displayRecipientSlot);
       this.activeCheckmate = {
         stage: 'DESPAWN',
@@ -551,7 +576,7 @@
         despawnRippleAtT: Math.max(0.5, Math.min(1.0, 1.0 + (-0.20 / Math.max(0.1, despawnSec)))),
         despawnRippleFired: false,
         orbitDelayStartMs: 0,
-        orbitDelayMs: H6_SEC() * 1000
+        orbitDelayMs: H3_SEC() * 1000
       };
     }
 
@@ -587,10 +612,12 @@
         q: c.q,
         r: c.r,
         pieceType: recruitSpec.chosenType || 'pawn',
+        bardMode: !!recruitSpec.bardMode,
         owner: owner ? Object.assign({}, owner) : null,
         colorHex,
         maxRadius: 34,
         isEmergencyRescue: !!recruitSpec.isEmergencyRescue,
+        isQueenSuccession: !!recruitSpec.isQueenSuccession,
         startMs: nowMs(),
         durationMs: H3_SEC() * 1000,
         onComplete
@@ -606,7 +633,8 @@
       if (this.activeMove) {
         if (tileKey === this.activeMove.fromKey && !this.activeMove.originRemaining) return true;
         if (this.activeMove.secondaryKing && tileKey === this.activeMove.secondaryKing.fromKey) return true;
-        if (this.activeMove.stage !== 'GLIDE' && this.activeMove.captureSpec?.key === tileKey && !this.activeMove.captureSpec?.pairedRemaining) return true;
+        const capActive = !!(this.activeMove.capStage && this.activeMove.capStage !== 'WAIT' && this.activeMove.capStage !== 'NONE');
+        if (capActive && this.activeMove.captureSpec?.key === tileKey && !this.activeMove.captureSpec?.pairedRemaining) return true;
       }
       return false;
     }
@@ -619,8 +647,18 @@
       if (this.activeMove && tileKey === this.activeMove.fromKey && this.activeMove.originRemaining) {
         return this.activeMove.originRemaining;
       }
-      if (this.activeMove && this.activeMove.stage !== 'GLIDE' && tileKey === this.activeMove.captureSpec?.key && this.activeMove.captureSpec?.pairedRemaining) {
+      const capActive = !!(this.activeMove?.capStage && this.activeMove.capStage !== 'WAIT' && this.activeMove.capStage !== 'NONE');
+      if (this.activeMove && capActive && tileKey === this.activeMove.captureSpec?.key && this.activeMove.captureSpec?.pairedRemaining) {
         return this.activeMove.captureSpec.pairedRemaining;
+      }
+      if (this.activeRecruit?.isQueenSuccession && tileKey === this.activeRecruit.tileKey && this.activeRecruit.owner) {
+        return { pieceType: 'queen', bardMode: !!this.activeRecruit.bardMode, owner: this.activeRecruit.owner };
+      }
+      if (Array.isArray(this._checkmateQueue) && this._checkmateQueue.length > 0) {
+        const qSucc = this._checkmateQueue.find(e => e && e.kind === 'queen_succession' && e.key === tileKey);
+        if (qSucc && qSucc.owner) {
+          return { pieceType: 'queen', bardMode: !!qSucc.bardMode, owner: qSucc.owner };
+        }
       }
       return null;
     }
@@ -643,7 +681,7 @@
           if (cap.points > 0 && this.captureSwarms.length > 0) {
             holder.stage = 'ORBIT_DELAY';
             holder.orbitDelayStartMs = now;
-            holder.orbitDelayMs = holder.orbitDelayMs || (H6_SEC() * 1000);
+            holder.orbitDelayMs = holder.orbitDelayMs || (H3_SEC() * 1000);
           } else {
             if (typeof onFinished === 'function') onFinished();
           }
@@ -751,7 +789,7 @@
       // 3. Update active smooth-gliding move + Sigil Resonance capture lifecycle
       if (this.activeMove) {
         const anim = this.activeMove;
-        if (anim.stage === 'GLIDE') {
+        if (!anim.glideDone) {
           const rawStep = (now - anim.glideStartMs) / Math.max(16, anim.stepMs);
           const reached = Math.min(anim.totalSteps, Math.floor(rawStep));
           while (anim.triggeredStep < reached) {
@@ -771,26 +809,35 @@
             }
           }
           if (rawStep >= anim.totalSteps) {
-            if (anim.captureSpec) {
-              anim.stage = 'DESPAWN';
-              anim.despawnStartMs = now;
-              anim.despawnRippleFired = false;
-              this._autoFocusCapButton(anim.captureSpec.recipientSlot);
-            } else {
-              const cb = anim.onComplete;
-              this.activeMove = null;
-              if (typeof cb === 'function') cb();
-            }
+            anim.glideDone = true;
+            anim.stage = anim.captureSpec ? 'CAPTURE' : 'DONE';
           }
-        } else {
-          this._tickCaptureLifecycle(anim, now, () => {
+        }
+
+        if (anim.captureSpec) {
+          if (anim.capStage === 'WAIT' && now >= anim.despawnStartMs) {
+            anim.capStage = 'DESPAWN';
+            this._autoFocusCapButton(anim.captureSpec.recipientSlot);
+          }
+          if (anim.capStage !== 'WAIT' && anim.capStage !== 'DONE') {
+            anim.stage = anim.capStage;
+            this._tickCaptureLifecycle(anim, now, () => {
+              anim.capStage = 'DONE';
+            });
+            anim.capStage = (anim.capStage === 'DONE') ? 'DONE' : anim.stage;
+          }
+          if (anim.glideDone && anim.capStage === 'DONE') {
             const cb = anim.onComplete;
             const rs = anim.captureSpec?.recipientSlot;
             if (rs !== null && rs !== undefined) delete this.pendingPointAdditions[rs];
             this.captureSwarms = [];
             this.activeMove = null;
             if (typeof cb === 'function') cb();
-          });
+          }
+        } else if (anim.glideDone) {
+          const cb = anim.onComplete;
+          this.activeMove = null;
+          if (typeof cb === 'function') cb();
         }
       }
 
@@ -1051,7 +1098,8 @@
 
     _renderCaptureDetonation(ctx, renderer, state, math, cState, bz, effR, holder, now, scale, pulseRad) {
       const chetoRender = global.ChetoRenderer;
-      if (!holder || holder.stage !== 'DESPAWN' || !holder.captureSpec || !chetoRender) return;
+      const isDespawn = (holder?.capStage ? holder.capStage === 'DESPAWN' : holder?.stage === 'DESPAWN');
+      if (!holder || !isDespawn || !holder.captureSpec || !chetoRender) return;
       const cap = holder.captureSpec;
       const t = Math.max(0, Math.min(1, (now - holder.despawnStartMs) / Math.max(16, holder.despawnMs)));
       const pt = math.hexToViewScreen(cap.q, cap.r, renderer.originX, renderer.originY, renderer.hexRadius, renderer.viewAngleRad);
@@ -1090,7 +1138,7 @@
       const pulseRad = (t, maxR) => (t <= 0.5 ? (t / 0.5) * maxR : (1.0 - (t - 0.5) / 0.5) * maxR);
 
       // 1a. Capture detonation & Checkmate King capture detonation layered UNDER the attacking CheTo
-      if (this.activeMove && this.activeMove.stage === 'DESPAWN' && this.activeMove.captureSpec) {
+      if (this.activeMove && this.activeMove.capStage === 'DESPAWN' && this.activeMove.captureSpec) {
         this._renderCaptureDetonation(ctx, renderer, state, math, cState, bz, effR, this.activeMove, now, scale, pulseRad);
       }
       if (this.activeCheckmate && this.activeCheckmate.stage === 'DESPAWN') {
@@ -1129,9 +1177,37 @@
         }
       }
 
+      // 1c. Fallback Queen visual if double-checkmate deleted a queued Queen Succession tile from state.board
+      if (Array.isArray(this._checkmateQueue)) {
+        for (let qi = 0; qi < this._checkmateQueue.length; qi++) {
+          const qs = this._checkmateQueue[qi];
+          if (qs?.kind === 'queen_succession' && qs.owner && !state.board.has(qs.key)) {
+            const qCoord = math.parseKey(qs.key);
+            const qPt = math.hexToViewScreen(qCoord.q, qCoord.r, renderer.originX, renderer.originY, renderer.hexRadius, renderer.viewAngleRad);
+            renderer.drawChetoForwardChevron?.(ctx, qPt.x, qPt.y, effR, 'queen', !!qs.bardMode, false, qs.owner, state, cState, bz, math, 1.0);
+            chetoRender.renderCheto(ctx, qPt.x, qPt.y, effR, 'queen', {
+              activeBaseShape: qs.owner.shapeKey || 'triangle',
+              baseOrientation: qs.owner.orientation || 'pointy',
+              chetoColor: qs.owner.colorKey || 'shift',
+              bardMode: !!qs.bardMode
+            });
+          }
+        }
+      }
+
       // 2. Recruit spawn pulse (standard 3-HB 34px linear triangle pulse, matching Puzzle & Nyx)
       const sp = this.activeRecruit || this.spawnPulse;
       if (sp) {
+        if (sp.isQueenSuccession && sp.owner && !state.board.has(sp.tileKey)) {
+          const basePt = math.hexToViewScreen(sp.q, sp.r, renderer.originX, renderer.originY, renderer.hexRadius, renderer.viewAngleRad);
+          renderer.drawChetoForwardChevron?.(ctx, basePt.x, basePt.y, effR, 'queen', !!sp.bardMode, false, sp.owner, state, cState, bz, math, 1.0);
+          chetoRender.renderCheto(ctx, basePt.x, basePt.y, effR, 'queen', {
+            activeBaseShape: sp.owner.shapeKey || 'triangle',
+            baseOrientation: sp.owner.orientation || 'pointy',
+            chetoColor: sp.owner.colorKey || 'shift',
+            bardMode: !!sp.bardMode
+          });
+        }
         const t = Math.max(0, Math.min(1, (now - sp.startMs) / Math.max(16, sp.durationMs)));
         const pt = math.hexToViewScreen(sp.q, sp.r, renderer.originX, renderer.originY, renderer.hexRadius, renderer.viewAngleRad);
         const pulseR = pulseRad(t, (sp.maxRadius || 34) * scale);
@@ -1146,7 +1222,7 @@
             activeBaseShape: sp.owner.shapeKey || 'triangle',
             baseOrientation: sp.owner.orientation || 'pointy',
             chetoColor: sp.owner.colorKey || 'shift',
-            bardMode: false
+            bardMode: !!sp.bardMode
           });
           ctx.restore();
         }

@@ -162,7 +162,15 @@
     if (Array.isArray(msg.roomSeats) && msg.roomSeats.length > 0) this.roomSeats = msg.roomSeats;
     if (Array.isArray(msg.peers)) this.peerMeta = new Map(msg.peers);
     if (global.HubGameLoader?.activeGameId !== gid) await global.HubGameLoader?.launchGame?.(gid);
-    if (global.MemoryCardManager && msg.matchId) global.MemoryCardManager.setActiveMatchId?.(msg.matchId, gid);
+    const mc = global.MemoryCardManager;
+    const existingByCode = (msg.roomCode || this.roomCode)
+      ? mc?.findSaveByRoomCode?.(msg.roomCode || this.roomCode, gid)
+      : null;
+    const targetMatchId = existingByCode?.id || msg.matchId || null;
+    if (mc && targetMatchId) {
+      mc.setActiveMatchId?.(targetMatchId, gid);
+      mc.setSelectedMatchId?.(targetMatchId, gid);
+    }
     const ad = this.getActiveGameAdapter(gid);
     const menu = ad.menu?.();
     const startAnimated = () => {
@@ -171,9 +179,13 @@
         if (gid === 'puzzle') {
           if (global.GameState && this.matchName) global.GameState.matchName = this.matchName;
           global.MatchOrchestrator?.initMatch?.(global.GameState, msg.config, { preRolled: msg, fromRemote: true });
-          global.MemoryCardManager?.saveActivePuzzleMatch?.(msg.matchId);
+          const saved = mc?.saveActivePuzzleMatch?.(targetMatchId);
+          if (global.GameSettingsCanvas && (saved?.id || targetMatchId)) {
+            global.GameSettingsCanvas.clearArmedDraft?.();
+            global.GameSettingsCanvas.selectedSavedMatchId = saved?.id || targetMatchId;
+          }
         } else if (menu?._applyRemoteMatchStartInit) {
-          menu._applyRemoteMatchStartInit(msg);
+          menu._applyRemoteMatchStartInit(Object.assign({}, msg, { resolvedSaveId: targetMatchId }));
         }
         this._updateDrawerUI();
       } finally { this._applyingRemote = false; }

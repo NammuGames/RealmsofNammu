@@ -162,15 +162,27 @@
     global.RoomStatCanvas?.open?.({ origin: originId });
   };
 
-  Proto._startGuestSearchingCanvas = function(code, originId = 'nyx-pod-lobby-join') {
-    const net = global.NetworkP2PManager, nyx = global.NyxState;
+  Proto._startGuestSearchingCanvas = async function(code, originId = 'nyx-pod-lobby-join') {
+    const net = global.NetworkP2PManager, nyx = global.NyxState, mc = global.MemoryCardManager;
     if (!net || !nyx) { global.AudioSynth?.playCancel?.(); return; }
     const clean = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
     if (clean.length < 4) return;
+    const hadStartedOrLocked = !!(this.getArmedSavedMatch?.() || nyx._namesLockedInMatch);
+    if (net.role === 'host') {
+      await net.closeRoomAndSave?.({ skipSave: !nyx.matchStarted });
+    } else if (net.role === 'guest' || net.searchingCode) {
+      await net.leaveRoom?.();
+    }
+    this._armedMatchId = null;
+    mc?.setSelectedMatchId?.(null, 'nyx_nox_nott');
+    mc?.setActiveMatchId?.(null, 'nyx_nox_nott');
+    nyx.matchName = '';
+    if (nyx.config) { nyx.config.pendingMatchName = ''; nyx.config.pendingRoomCode = ''; }
+    if (hadStartedOrLocked) nyx.resetRoster?.();
     net._awaitingEnterMatch = false;
     const transferCount = net.getLocalRoomTransferCount?.('nyx_nox_nott') || 1;
     net.joinRoom(clean, { gameId: 'nyx_nox_nott', keepSearching: true, localPlayerCount: transferCount }).catch(() => {});
-    global.RoomStatCanvas?.open?.({ origin: originId });
+    global.RoomStatCanvas?.open?.({ origin: originId, mode: 'lobby', savedMatch: null });
   };
 
   // ── 1. LOBBY COLUMN ("Lobby") ─────────────────────────────────────────────
@@ -252,23 +264,19 @@
                 type: 'base', id: 'lobby-host', title: 'Host', color: '#10f000',
                 onClick: () => self._startHostRoomStatCanvas('nyx-pod-lobby-host')
               }),
-      isStartedSave
-        ? { type: 'base', id: 'lobby-join', title: 'Join', color: '#953ffd', ghost: true, isReadOnly: true }
-        : (isHosting
-            ? { type: 'base', id: 'lobby-join', title: 'Join', color: '#3d6eff', ghost: true, isReadOnly: true }
-            : {
-                type: 'base', id: 'lobby-join', title: 'Join', color: '#3d6eff',
-                onClick: () => {
-                  if (!net?.joinRoom) { global.AudioSynth?.playCancel?.(); return; }
-                  self.openTextPopup({
-                    title: 'Enter Room Code',
-                    initialValue: '',
-                    maxLength: 4,
-                    uppercase: true,
-                    onConfirm: (code) => { self._startGuestSearchingCanvas(code, 'nyx-pod-lobby-join'); }
-                  });
-                }
-              })
+      {
+        type: 'base', id: 'lobby-join', title: 'Join', color: '#3d6eff',
+        onClick: () => {
+          if (!net?.joinRoom) { global.AudioSynth?.playCancel?.(); return; }
+          self.openTextPopup({
+            title: 'Enter Room Code',
+            initialValue: '',
+            maxLength: 4,
+            uppercase: true,
+            onConfirm: (code) => { self._startGuestSearchingCanvas(code, 'nyx-pod-lobby-join'); }
+          });
+        }
+      }
     ];
 
     this.renderColumn('Lobby', items);
@@ -681,11 +689,20 @@
     const snapWrap = msg?.snap;
     const nyx = global.NyxState, mc = global.MemoryCardManager;
     if (!nyx || !snapWrap?.snapshot) return false;
-    global.NetTurnLog?.reset?.(msg.matchId, 'nyx_nox_nott');
-    if (msg.matchId) mc?.setActiveMatchId?.(msg.matchId, 'nyx_nox_nott');
+    const saveId = msg.resolvedSaveId || msg.matchId || null;
+    global.NetTurnLog?.reset?.(saveId, 'nyx_nox_nott');
+    if (saveId) {
+      mc?.setActiveMatchId?.(saveId, 'nyx_nox_nott');
+      mc?.setSelectedMatchId?.(saveId, 'nyx_nox_nott');
+      this._armedMatchId = saveId;
+    }
     nyx.matchStarted = false;
-    this._applyRemoteSnapshot(snapWrap);
-    this.saveActiveNyxMatch?.();
+    this._applyRemoteSnapshot(Object.assign({}, snapWrap, saveId ? { id: saveId } : {}));
+    const saved = this.saveActiveNyxMatch?.();
+    if (saved?.id) {
+      this._armedMatchId = saved.id;
+      mc?.setSelectedMatchId?.(saved.id, 'nyx_nox_nott');
+    }
     return true;
   };
 
@@ -737,13 +754,31 @@
     if (nyx.matchStarted && !nyx.gameOver) { this.closeSetupMenu(); return; }
 
     const armed = this._armedMatchId ? mc?.getSaveById?.(this._armedMatchId, 'nyx_nox_nott') : null;
-    if (armed && armed.matchType !== 'Draft' && armed.snapshot) {
+    if (armed && armed.matchType !== 'Draft' && !armed.isLobbyPlaceholder && armed.snapshot) {
       if (armed.matchType === 'Guest') {
         if (!net || net.role !== 'guest' || !net.isHostOnline?.()) { global.AudioSynth?.playCancel?.(); return; }
         if (net.pendingMatchStartSnap) { net.enterLoadedMatch?.(); return; }
       }
       this._resumeSavedMatch(armed);
       return;
+    }
+    if (armed && armed.isLobbyPlaceholder) {
+      if (armed.matchType === 'Guest') {
+        if (net?.pendingMatchStartSnap) { net.enterLoadedMatch?.(); return; }
+        global.AudioSynth?.playCancel?.();
+        global.GameState?.showToast?.('⏳ Waiting for Host to start the match...');
+        return;
+      }
+      if (armed.matchType === 'Host') {
+        if (armed.presetId) nyx.applyPreset?.(armed.presetId);
+        if (armed.settings) Object.assign(nyx, armed.settings);
+        if (Array.isArray(armed.roster) && armed.roster.length === 6) nyx.roster = JSON.parse(JSON.stringify(armed.roster));
+        if (net?.openSavedOnlineRoom && (net.role !== 'host' || String(net.roomCode || '').toUpperCase() !== String(armed.roomCode || '').toUpperCase())) {
+          net.openSavedOnlineRoom(armed, { gameId: 'nyx_nox_nott', openCanvas: false, autoSyncOnConnect: false });
+        }
+        this._executeNewMatchLaunch(armed.matchName || armed.name || 'Nyx Match', armed);
+        return;
+      }
     }
 
     if (net?.role === 'guest' && net?.isConnected?.()) { global.AudioSynth?.playCancel?.(); return; }

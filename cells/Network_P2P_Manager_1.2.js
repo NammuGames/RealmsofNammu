@@ -39,6 +39,42 @@
 
     if (msg.type === 'ROOM_LOCK_STATE' && this.role === 'guest') {
       this.roomLocked = !!msg.roomLocked;
+      if (msg.gameId) this.roomGameId = msg.gameId;
+      if (typeof msg.matchName === 'string' && msg.matchName) this.matchName = msg.matchName;
+      if (msg.presetName) this.hostPresetName = msg.presetName;
+      if (typeof msg.playerCount === 'number') this.hostPlayerCount = msg.playerCount;
+      if (msg.matchConfig) this.hostMatchConfig = msg.matchConfig;
+      if (msg.rosterMeta?.seatOwners?.length) this.seatOwners = msg.rosterMeta.seatOwners.slice();
+      if (msg.rosterMeta?.roomSeats?.length) this.roomSeats = msg.rosterMeta.roomSeats;
+      if (msg.roomLocked && this.roomCode) {
+        const gid = msg.gameId || this.roomGameId || this.getActiveGameId();
+        const mc = global.MemoryCardManager;
+        const rosterMeta = (msg.rosterMeta && (msg.rosterMeta.seatOwners?.length || msg.rosterMeta.roomSeats?.length))
+          ? msg.rosterMeta
+          : this.getRosterMetadata?.();
+        const saved = mc?.savePreMatchOnlineRoom?.(gid, {
+          role: 'Guest',
+          roomCode: this.roomCode,
+          matchId: msg.matchId || null,
+          matchName: msg.matchName || this.matchName || `Room ${this.roomCode}`,
+          playerCount: msg.playerCount || this.hostPlayerCount || this.getRoomSeats?.().filter(s => s?.active !== false).length || 2,
+          presetName: msg.presetName || this.hostPresetName || null,
+          presetId: msg.presetId || null,
+          settings: msg.settings || null,
+          roster: msg.roster || null,
+          matchConfig: msg.matchConfig || this.hostMatchConfig || null,
+          rosterMeta
+        });
+        if (saved) {
+          if (gid === 'puzzle' && global.GameSettingsCanvas) {
+            global.GameSettingsCanvas.clearArmedDraft?.();
+            global.GameSettingsCanvas.selectedSavedMatchId = saved.id;
+          } else {
+            const menu = this.getActiveGameAdapter(gid)?.menu?.();
+            if (menu) menu._armedMatchId = saved.id;
+          }
+        }
+      }
       this._notifyLobbyUpdate?.();
       return;
     }
@@ -153,6 +189,54 @@
       return;
     }
 
+    if (msg.type === 'FLIPBOOK_SYNC_REQ' && this.role === 'host') {
+      const gid = msg.gameId || this.roomGameId;
+      if (gid === 'polyeris') {
+        const st = global.PolyerisState;
+        if (st?.flipBook?.base) {
+          const entries = Array.isArray(st.flipBook.entries) ? st.flipBook.entries : [];
+          const have = (typeof msg.haveCount === 'number' && msg.haveCount >= 0) ? msg.haveCount : -1;
+          const fromIdx = have < 0 ? 0 : Math.min(have, entries.length);
+          this._publishRoom?.({
+            type: 'FLIPBOOK_SYNC_RES',
+            gameId: 'polyeris',
+            base: have < 0 ? st.flipBook.base : null,
+            fromIdx,
+            totalCount: entries.length,
+            entries: entries.slice(fromIdx)
+          }, fromPeerId);
+        }
+      }
+      return;
+    }
+
+    if (msg.type === 'FLIPBOOK_SYNC_RES' && this.role === 'guest') {
+      if ((msg.gameId || this.roomGameId) === 'polyeris') {
+        const st = global.PolyerisState;
+        if (st) {
+          if (msg.base) st.flipBook = { base: msg.base, entries: [] };
+          if (!st.flipBook?.base) {
+            this.requestFlipBookSync?.(-1);
+            return;
+          }
+          if (Array.isArray(msg.entries)) {
+            const fromIdx = Math.max(0, Number(msg.fromIdx) || 0);
+            if (!Array.isArray(st.flipBook.entries)) st.flipBook.entries = [];
+            if (fromIdx <= st.flipBook.entries.length) {
+              st.flipBook.entries.length = fromIdx;
+              st.flipBook.entries.push(...msg.entries);
+              const ad = this.getActiveGameAdapter('polyeris');
+              ad?.saveMatch?.();
+              ad?.refreshUI?.();
+            } else {
+              this.requestFlipBookSync?.(st.flipBook.entries.length);
+            }
+          }
+        }
+      }
+      return;
+    }
+
     if (msg.type === 'LOG_SYNC_REQ' && this.role === 'host') {
       const ad = this.getActiveGameAdapter(msg.gameId || this.roomGameId);
       const lm = ad.getTurnLog?.();
@@ -214,7 +298,8 @@
       this._applyRemoteStateSync(
         msg.snap, msg.logEntry || null, msg.reason || 'TURN',
         msg.hostMaxSeq || 0, msg.seatOwners || null,
-        typeof msg.snapSeq === 'number' ? msg.snapSeq : null
+        typeof msg.snapSeq === 'number' ? msg.snapSeq : null,
+        { hostFlipCount: msg.hostFlipCount ?? msg.snap?.hostFlipCount ?? null, flipDelta: msg.flipDelta || null }
       );
     }
   };
@@ -237,6 +322,15 @@
     });
   };
 
+  proto.requestFlipBookSync = function(haveCount = null) {
+    if (this.role !== 'guest' || !this.isConnected()) return false;
+    const st = global.PolyerisState;
+    const have = (typeof haveCount === 'number')
+      ? haveCount
+      : (st?.flipBook?.base ? (st.flipBook.entries?.length || 0) : -1);
+    return this._publishRoom?.({ type: 'FLIPBOOK_SYNC_REQ', gameId: 'polyeris', haveCount: have }, this.hostPeerId || '*');
+  };
+
   proto.requestLogCatchUp = function(retriesLeft = 3) {
     if (this.role !== 'guest' || !this.isConnected()) return false;
     if (this._logCatchUpTimer) { clearTimeout(this._logCatchUpTimer); this._logCatchUpTimer = null; }
@@ -256,31 +350,49 @@
     return sent;
   };
 
+  proto._stripFlipBookFromSnap = function(savedSnap) {
+    if (!savedSnap) return null;
+    const out = savedSnap.turnLog ? { ...savedSnap, turnLog: undefined } : { ...savedSnap };
+    if (out.snapshot && out.snapshot.flipBook !== undefined) {
+      out.snapshot = { ...out.snapshot, flipBook: undefined };
+    }
+    return out;
+  };
+
   proto._getAuthoritativeNetSnap = function(saveFirst = false) {
     const ad = this.getActiveGameAdapter();
     const lm = ad.getTurnLog?.();
     const lp = (lm === global.TurnLogManager) ? global.TurnLogPlayer : lm;
     const hostMaxSeq = lm?.hostLog?.length ? lm.hostLog[lm.hostLog.length - 1].seq : 0;
+    const hostFlipCount = (ad.id === 'polyeris') ? (global.PolyerisState?.flipBook?.entries?.length || 0) : undefined;
     const savedSnap = saveFirst ? ad.saveMatch?.() : ad.captureNetSnap?.();
     if (this.role === 'host' && lm?.hasPendingEntries?.() && lp?.deferredTurnSnap) {
       const auth = lp.deferredTurnSnap;
-      const netSnap = auth.turnLog ? { ...auth, turnLog: undefined } : auth;
-      return { snap: netSnap, hostMaxSeq, snapSeq: hostMaxSeq };
+      const netSnap = this._stripFlipBookFromSnap(auth);
+      if (typeof hostFlipCount === 'number' && netSnap) netSnap.hostFlipCount = hostFlipCount;
+      return { snap: netSnap, hostMaxSeq, snapSeq: hostMaxSeq, hostFlipCount };
     }
-    const netSnap = savedSnap?.turnLog ? { ...savedSnap, turnLog: undefined } : (savedSnap || null);
-    return { snap: netSnap, hostMaxSeq, snapSeq: lm?.lastViewedSeq || 0 };
+    const netSnap = this._stripFlipBookFromSnap(savedSnap);
+    if (typeof hostFlipCount === 'number' && netSnap) netSnap.hostFlipCount = hostFlipCount;
+    return { snap: netSnap, hostMaxSeq, snapSeq: lm?.lastViewedSeq || 0, hostFlipCount };
   };
 
   proto.syncFullState = function(reason = 'TURN') {
     if (!this.isConnected() || this._applyingRemote) return;
     const ad = this.getActiveGameAdapter();
     const lm = ad.getTurnLog?.();
-    const { snap: netSnap, hostMaxSeq, snapSeq } = this._getAuthoritativeNetSnap(true);
+    const { snap: netSnap, hostMaxSeq, snapSeq, hostFlipCount } = this._getAuthoritativeNetSnap(true);
     if (!netSnap) return;
+    if (typeof hostFlipCount === 'number') netSnap.hostFlipCount = hostFlipCount;
     const latestEntry = (reason === 'TURN_END' && lm?.hostLog?.length) ? lm.hostLog[lm.hostLog.length - 1] : null;
+    const flipDelta = (ad.id === 'polyeris' && reason === 'TURN_END' && Array.isArray(global.PolyerisState?._lastTurnFlipDelta))
+      ? global.PolyerisState._lastTurnFlipDelta
+      : undefined;
+    if (global.PolyerisState) global.PolyerisState._lastTurnFlipDelta = null;
     const syncId = `${this.myPeerId}:${++this._syncSeq}`;
     const payload = {
       type: 'STATE_SYNC', sender: this.myPeerId, gameId: ad.id, reason, hostMaxSeq, snapSeq, syncId,
+      hostFlipCount, flipDelta,
       seatOwners: this.seatOwners?.length ? this.seatOwners : undefined,
       snap: netSnap, logEntry: latestEntry
     };
@@ -331,16 +443,17 @@
     } finally { this._applyingRemote = false; }
   };
 
-  proto._applyRemoteStateSync = async function(snap, logEntry = null, reason = 'TURN', hostMaxSeq = 0, seatOwners = null, snapSeq = null) {
+  proto._applyRemoteStateSync = async function(snap, logEntry = null, reason = 'TURN', hostMaxSeq = 0, seatOwners = null, snapSeq = null, extraMeta = null) {
     this.matchStarted = true;
     this.roomLocked = true;
     const targetGid = snap?.game || logEntry?.gameId || this.roomGameId || this.getActiveGameId();
     if (targetGid) this.roomGameId = targetGid;
+    const hostFlipCount = extraMeta?.hostFlipCount ?? snap?.hostFlipCount ?? null;
     if (this.role === 'guest' && Array.isArray(seatOwners) && seatOwners.length > 0) {
       this.seatOwners = seatOwners.slice();
     }
     if (this.role === 'guest' && this._awaitingEnterMatch && (reason === 'JOIN' || reason === 'MATCH_RESUME')) {
-      this.pendingMatchStartSnap = { snap, logEntry, reason, hostMaxSeq, seatOwners, snapSeq };
+      this.pendingMatchStartSnap = { snap, logEntry, reason, hostMaxSeq, seatOwners, snapSeq, extraMeta };
       this._notifyLobbyUpdate?.();
       return;
     }
@@ -350,6 +463,10 @@
     const ad = this.getActiveGameAdapter(targetGid);
     const lm = ad.getTurnLog?.();
     const lp = (lm === global.TurnLogManager) ? global.TurnLogPlayer : lm;
+    const savedLocal = snap?.roomCode ? global.MemoryCardManager?.findSaveByRoomCode?.(snap.roomCode, targetGid) : null;
+    if (targetGid === 'polyeris' && savedLocal?.snapshot?.flipBook?.base && !global.PolyerisState?.flipBook?.base) {
+      global.PolyerisState.flipBook = JSON.parse(JSON.stringify(savedLocal.snapshot.flipBook));
+    }
     if (logEntry) {
       if (this.role === 'host') lm?.appendHostEntry?.(logEntry);
       if (ad.isMatchStarted() && reason === 'TURN_END') {
@@ -364,7 +481,6 @@
     }
 
     // Returning/joining player behind on Host's log catches up via Log-Show before starting turn
-    const savedLocal = snap?.roomCode ? global.MemoryCardManager?.findSaveByRoomCode?.(snap.roomCode, targetGid) : null;
     if (savedLocal?.turnLog && lm && !lm.lastViewedSeq) {
       lm.importState(savedLocal.turnLog);
     }
@@ -407,6 +523,13 @@
       if (this.role === 'guest' && (reason === 'JOIN' || reason === 'MATCH_RESUME') && hostMaxSeq > localSeq) {
         this.requestLogCatchUp();
       }
+      if (this.role === 'guest' && targetGid === 'polyeris') {
+        const pst = global.PolyerisState;
+        const guestHave = pst?.flipBook?.base ? (pst.flipBook.entries?.length || 0) : -1;
+        if (!pst?.flipBook?.base || (typeof hostFlipCount === 'number' && guestHave < hostFlipCount)) {
+          this.requestFlipBookSync(guestHave);
+        }
+      }
       this._updateDrawerUI();
       return;
     }
@@ -424,6 +547,13 @@
       }
       if (this.role === 'guest' && (reason === 'JOIN' || reason === 'MATCH_RESUME')) {
         this.requestLogCatchUp();
+      }
+      if (this.role === 'guest' && targetGid === 'polyeris') {
+        const pst = global.PolyerisState;
+        const guestHave = pst?.flipBook?.base ? (pst.flipBook.entries?.length || 0) : -1;
+        if (!pst?.flipBook?.base || (typeof hostFlipCount === 'number' && guestHave < hostFlipCount)) {
+          this.requestFlipBookSync(guestHave);
+        }
       }
       this._updateDrawerUI();
     } finally { this._applyingRemote = false; }

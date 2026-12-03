@@ -221,16 +221,16 @@
     });
     scrim.isPolyerisModal = true;
     const box = new HexNode({
-      id: 'polyeris-hub-confirm-box', position: { x: 0, y: 0 }, wBase: 580, hBase: 230, apex: 68, orientation: 'flat', inert: true,
-      style: makeStyle('#ff9214', 'rgba(5, 10, 20, 0.98)', true, 1.0)
+      id: 'polyeris-hub-confirm-box', position: { x: 0, y: 0 }, wBase: 690, hBase: 200, apex: 60, orientation: 'flat', inert: true,
+      style: makeStyle('#ff9214', 'rgba(5, 10, 20, 0.96)', true, 0.96)
     });
+    box.isCustomSized = true;
     box.isPolyerisModal = true;
     box.addTrait({
       name: 'hub-confirm-txt',
       render(ctx) {
         ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.font = `400 46px ${FONT_FAMILY()}`; ctx.fillStyle = '#ffffff'; ctx.fillText('Return to Hub?', 0, -18);
-        ctx.font = `400 22px ${FONT_FAMILY()}`; ctx.fillStyle = '#94a3b8'; ctx.fillText('Confirm (Right)  •  Cancel (Left)', 0, 44);
+        ctx.font = `400 48px ${FONT_FAMILY()}`; ctx.fillStyle = '#ffffff'; ctx.fillText('Return to Hub?', 0, 4);
         ctx.restore();
       }
     });
@@ -504,7 +504,7 @@
 
   const PROMO_POPUP_DEFAULTS = {
     emblemSize: 92,
-    emblemSpacing: 386,
+    emblemSpacing: 408,
     chevronSize: 144,
     chevronSpacing: 562
   };

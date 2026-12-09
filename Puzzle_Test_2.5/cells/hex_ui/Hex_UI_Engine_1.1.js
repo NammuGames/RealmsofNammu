@@ -368,11 +368,17 @@
               break;
             }
           }
-          if (curr === this.boardFrame && global.BoardRenderer?.setZoom) {
-            const factor = e.deltaY < 0 ? 1.08 : 0.92;
-            global.BoardRenderer.setZoom(global.BoardRenderer.targetZoom * factor, 0, 0);
-            e.preventDefault();
-            break;
+          if (curr === this.boardFrame && !this.studioOverlay?.visible) {
+            const activeRen = (global.NyxRenderer?.mounted && global.NyxRenderer)
+              || (global.PolyerisRenderer?.mounted && global.PolyerisRenderer)
+              || global.BoardRenderer;
+            if (activeRen?.setZoom) {
+              const curZ = global.COSMOS_STATE?.targetZoom ?? activeRen.targetZoom ?? 1.0;
+              const factor = e.deltaY < 0 ? 1.08 : 0.92;
+              activeRen.setZoom(curZ * factor, 0, 0);
+              e.preventDefault();
+              break;
+            }
           }
           curr = curr.parent;
         }

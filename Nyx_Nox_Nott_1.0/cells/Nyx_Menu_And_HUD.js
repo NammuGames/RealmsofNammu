@@ -648,10 +648,11 @@
       this._unbindHotkeys();
       const dirs = { w: 'up', arrowup: 'up', s: 'down', arrowdown: 'down', a: 'left', arrowleft: 'left', d: 'right', arrowright: 'right' };
       this._keyHandler = (e) => {
-        if (!this.engine || e.repeat) return;
+        if (!this.engine) return;
+        const k = e.key?.toLowerCase();
+        if (e.repeat && k !== 'i' && k !== 'o') return;
         const tgt = e.target;
         if (tgt && (tgt.closest?.('#tuning-drawer, #metrics-drawer') || ['INPUT', 'TEXTAREA', 'SELECT'].includes(tgt.tagName))) return;
-        const k = e.key?.toLowerCase();
         if (this._textPopup) {
           if (k === 'enter') { e.preventDefault(); this.confirmTextPopup?.(); }
           else if (k === 'escape') { e.preventDefault(); this.cancelTextPopup?.(); }
@@ -676,6 +677,19 @@
         }
         if (dirs[k]) { e.preventDefault(); this.handleNavArrow(dirs[k]); return; }
         if (this.active) return;
+        if (k === 'i' || k === 'o' || k === 'p') {
+          if (global.NyxEndMatch?.isStatOpen?.() || global.NyxEndMatch?.isPopupOpen?.() || !global.NyxState?.matchStarted) return;
+          e.preventDefault();
+          const ren = global.NyxRenderer;
+          if (!ren) return;
+          if (k === 'p') { ren.resetCamera?.(); }
+          else {
+            const curZoom = global.COSMOS_STATE?.targetZoom ?? ren.targetZoom ?? 1.0;
+            ren.setZoom?.(k === 'i' ? curZoom * 1.15 : curZoom / 1.15, 0, 0);
+          }
+          global.AudioSynth?.playClick?.();
+          return;
+        }
         if (k === 'z') this.handleUndo();
         else if (k === ' ') { e.preventDefault(); global.NyxRenderer?.confirmPlacementCursor?.(); }
       };

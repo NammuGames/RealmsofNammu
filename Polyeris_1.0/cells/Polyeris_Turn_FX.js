@@ -554,7 +554,9 @@
       }
       const coord = math ? math.parseKey(next.key) : { q: 0, r: 0 };
       const despawnSec = H4_SEC();
-      this._autoFocusCapButton(next.displayRecipientSlot);
+      if (next.displayRecipientSlot !== null && next.displayRecipientSlot !== undefined) {
+        this._autoFocusCapButton(next.displayRecipientSlot);
+      }
       this.activeCheckmate = {
         stage: 'DESPAWN',
         captureSpec: {
@@ -565,7 +567,7 @@
           tombstoned: !!next.tombstoned,
           owner: next.owner,
           colorHex: next.colorHex || '#ff3333',
-          points: next.points || 9,
+          points: (next.points !== undefined && next.points !== null) ? next.points : 9,
           recipientSlot: next.displayRecipientSlot,
           pointMode: 'deduct',
           rippleBands: 3

@@ -455,7 +455,8 @@
     const player = state.getPlayer(ownerSlot);
     if (!player) return [];
     const zTiles = state.zoneTiles[player.homeZone] || [];
-    const allowBardShare = (targetType === 'bard' && !!state.settings.fairyPieces);
+    const inCheck = (targetType !== 'king') && this.isKingInCheck(ownerSlot, state);
+    const allowBardShare = (!inCheck && targetType === 'bard' && !!state.settings.fairyPieces);
     const out = [];
 
     const isTileThreatened = (tileKey) => {
@@ -471,7 +472,14 @@
       const k = zTiles[i].key;
       const cell = state.getCell(k);
       if (!cell || !cell.piece) {
-        if (targetType !== 'king' || !isTileThreatened(k)) {
+        if (targetType === 'king') {
+          if (!isTileThreatened(k)) out.push(k);
+        } else if (inCheck) {
+          // While in check, an empty home-zone spawn tile is valid only if placing a CheTo there blocks check
+          const sim = this.cloneSimState(state);
+          sim.board.set(k, { piece: state.makeCheto(targetType, ownerSlot, true), bard: null });
+          if (!this.isKingInCheck(ownerSlot, sim)) out.push(k);
+        } else {
           out.push(k);
         }
       } else if (allowBardShare && !cell.bard && !cell.piece.tombStone && cell.piece.owner === ownerSlot) {
@@ -526,7 +534,6 @@
     if (!state.settings.recruiting || state.pendingStep) return [];
     const player = state.getPlayer(ownerSlot);
     if (!player || player.eliminated) return [];
-    if (this.isKingInCheck(ownerSlot, state)) return []; // Recruiting counts as a move; blocked in check
 
     const fairy = !!state.settings.fairyPieces;
     const hasQueen = state.hasActiveQueen(ownerSlot);
@@ -649,6 +656,7 @@
 
     if (res.capturedPoints > 0) {
       player.points += res.capturedPoints;
+      player.totalPointsEarned = (player.totalPointsEarned || 0) + res.capturedPoints;
     }
 
     // Track En Passant if a Pawn/Bard (or uncovered paired Bard) moved 2 steps (empty, capture, or join)
@@ -879,40 +887,39 @@
         return { turnStatus: 'play', activeSlot: slotIdx, inCheck };
       }
 
-      // No board moves available: check Stalemate vs Checkmate
-      if (!inCheck) {
-        const recruits = this.getRecruitableTypes(slotIdx, state);
-        if (recruits.length > 0) {
-          return { turnStatus: 'play', activeSlot: slotIdx, inCheck: false };
-        }
-        state.gameOver = true;
-        state.winnerSlot = null;
-        state.endReason = 'stalemate';
-        state._pendingTurnHead = null;
-        return { turnStatus: 'stalemate', activeSlot: slotIdx };
+      // No board moves available: recruiting (including check-blocking spawns) can still save the turn
+      const recruits = this.getRecruitableTypes(slotIdx, state);
+      if (recruits.length > 0) {
+        return { turnStatus: 'play', activeSlot: slotIdx, inCheck };
       }
 
-      // CHECKMATE: Treat King as captured -> +9 pts (+12 if paired with Bard, incl. +1 pair bonus) per unique threatening player
+      // CHECKMATE or STALEMATE: Treat King as captured.
+      // Checkmate awards +9 pts (+12 with paired Bard) per threatening player; Stalemate awards 0 pts.
       const kingKey = state.findKingTile(slotIdx);
       if (kingKey) {
         const kCell = state.getCell(kingKey);
         const hasPairedBard = !!(kCell?.bard && !kCell.bard.tombStone);
-        const rewardPerPlayer = state.getPieceValue('king') + (hasPairedBard ? (state.getPieceValue('bard') + 1) : 0);
+        const rewardPerPlayer = inCheck
+          ? (state.getPieceValue('king') + (hasPairedBard ? (state.getPieceValue('bard') + 1) : 0))
+          : 0;
         const recipientSlots = [];
-        for (let i = 0; i < state.players.length; i++) {
-          const opp = state.players[i];
-          if (opp.slotIdx === slotIdx || opp.eliminated) continue;
-          if (this.isSquareAttackedBy(kingKey, opp.slotIdx, state)) {
-            opp.points += rewardPerPlayer;
-            recipientSlots.push(opp.slotIdx);
+        if (inCheck) {
+          for (let i = 0; i < state.players.length; i++) {
+            const opp = state.players[i];
+            if (opp.slotIdx === slotIdx || opp.eliminated) continue;
+            if (this.isSquareAttackedBy(kingKey, opp.slotIdx, state)) {
+              opp.points += rewardPerPlayer;
+              opp.totalPointsEarned = (opp.totalPointsEarned || 0) + rewardPerPlayer;
+              recipientSlots.push(opp.slotIdx);
+            }
           }
         }
-        if (global.PolyerisState === state && recipientSlots.length > 0) {
+        if (global.PolyerisState === state && (recipientSlots.length > 0 || !inCheck)) {
           const victimOwner = state.getPlayer(slotIdx);
           const actorSlot = state._lastActorSlot;
-          const displaySlot = (actorSlot !== undefined && actorSlot !== null && recipientSlots.includes(actorSlot))
-            ? actorSlot
-            : recipientSlots[0];
+          const displaySlot = recipientSlots.length > 0
+            ? ((actorSlot !== undefined && actorSlot !== null && recipientSlots.includes(actorSlot)) ? actorSlot : recipientSlots[0])
+            : null;
           if (!Array.isArray(state._pendingCheckmateCaptures)) state._pendingCheckmateCaptures = [];
           state._pendingCheckmateCaptures.push({
             key: kingKey,
@@ -924,10 +931,11 @@
             colorHex: victimOwner ? state.getColorHex(victimOwner.colorKey) : '#ff3333',
             points: rewardPerPlayer,
             recipientSlots,
-            displayRecipientSlot: displaySlot
+            displayRecipientSlot: displaySlot,
+            isStalemateCapture: !inCheck
           });
         }
-        // Eliminate both the checkmated King and any paired Bard on its tile
+        // Eliminate both the stuck King and any paired Bard on its tile
         state.board.delete(kingKey);
       }
 
@@ -984,6 +992,10 @@
   Proto._eliminateAndAdvance = function(slotIdx, state = this._state()) {
     const player = state.getPlayer(slotIdx);
     if (player) {
+      if (!player.eliminated) {
+        state.eliminationCount = (state.eliminationCount || 0) + 1;
+        player.eliminationOrder = state.eliminationCount;
+      }
       player.eliminated = true;
       player.inCheck = false;
       if (state.settings.tombStoning) {

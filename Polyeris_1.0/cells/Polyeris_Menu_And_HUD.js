@@ -477,16 +477,17 @@
       return true;
     }
 
-    saveActivePolyerisMatch() {
+    saveActivePolyerisMatch(overrideType = null) {
       const st = global.PolyerisState, mc = global.MemoryCardManager;
       if (!st?.gameStarted || !mc?.saveGameMatch) return null;
-      return mc.saveGameMatch('polyeris', this._buildPolyerisSavePayload());
+      return mc.saveGameMatch('polyeris', this._buildPolyerisSavePayload(overrideType));
     }
 
     _resumeSavedMatch(save) {
       const st = global.PolyerisState, ren = global.PolyerisRenderer, mc = global.MemoryCardManager, net = global.NetworkP2PManager;
       if (!st || !save?.snapshot || !st.importMatchSnapshot?.(save.snapshot)) return false;
       global.PolyerisNPC?.cancel?.();
+      global.PolyerisEndMatch?.resetAll?.();
       if (save.presetName) st._remotePresetName = save.presetName;
       if (save.turnLog && global.NetTurnLog) global.NetTurnLog.importState(save.turnLog);
       else global.NetTurnLog?.reset?.(save.id, 'polyeris');
@@ -597,6 +598,7 @@
       const mc = global.MemoryCardManager, net = global.NetworkP2PManager;
       if (!st) return;
       global.PolyerisNPC?.cancel?.();
+      global.PolyerisEndMatch?.resetAll?.();
 
       st.matchName = String(resolvedMatchName || '').trim() || 'Polyeris Match';
       st.config.pendingMatchName = '';
@@ -729,7 +731,7 @@
           }), () => self.onLocalPlayerButton('select_place')),
           mk('pr-ok', 'ENT', true, () => ({ text: 'Confirm', yOff: 3 }), () => self.handleSidebarConfirm())
         ];
-      } else if (mode === 'menu') {
+      } else if (mode === 'menu' || mode === 'stat_canvas') {
         this.rightButtons = [
           mkGhost('pr-g0'), mkGhost('pr-g1'), mkGhost('pr-g2'), mkGhost('pr-g3'), mkGhost('pr-g4'),
           mk('pr-ok', 'ENT', true, () => ({ text: 'Confirm', yOff: 3 }), () => self.handleSidebarConfirm())
@@ -786,8 +788,11 @@
             global.PolyerisRenderer?.activateOrCycleThreatMap?.();
           }),
 
-          // Slot 3: Recruit
+          // Slot 3: Recruit (or Flip Book: Back 6)
           mk('pr-rec', '', true, () => {
+            if (global.PolyerisRenderer?.isInFlipBook?.()) {
+              return { text: 'Back 6', yOff: 3, color: '#fff700', borderColor: '#10f000', isDouble: false };
+            }
             const recOpen = !!(global.PolyerisRecruitCanvas?.isOpen?.() || global.PolyerisState?.pendingRecruit?.chosenType);
             return {
               text: 'Recruit', yOff: 3,
@@ -795,14 +800,22 @@
               isDouble: recOpen
             };
           }, () => {
-            if (global.PolyerisRecruitCanvas?.isOpen?.() || global.PolyerisRenderer?.isRotating?.()) return;
-            global.PolyerisRenderer?.deactivateSpecialHighlightMode?.();
+            const r = global.PolyerisRenderer;
+            if (r?.isInFlipBook?.()) {
+              r.stepFlipBookBackwardBy?.(6);
+              return;
+            }
+            if (global.PolyerisRecruitCanvas?.isOpen?.() || r?.isRotating?.()) return;
+            r?.deactivateSpecialHighlightMode?.();
             self.openRecruitChooser();
           }),
 
-          // Slot 4: Target / Check / Dynamic Paired Bard (Both / Bard / Piece)
+          // Slot 4: Target / Check / Dynamic Paired Bard (or Flip Book: Skip 6)
           mk('pr-target', '', true, () => {
             const r = global.PolyerisRenderer, st = global.PolyerisState;
+            if (r?.isInFlipBook?.()) {
+              return { text: 'Skip 6', yOff: 3, color: '#fff700', borderColor: '#10f000', isDouble: false };
+            }
             const cell = (r?.selectedKey && !r?.stagedMove) ? st?.getCell?.(r.selectedKey) : null;
             if (cell?.bard && !cell.bard.tombStone) {
               const labels = { pair: 'Both', bard_only: 'Bard', piece_only: 'Piece' };
@@ -822,6 +835,10 @@
             };
           }, () => {
             const r = global.PolyerisRenderer, st = global.PolyerisState;
+            if (r?.isInFlipBook?.()) {
+              r.stepFlipBookForwardBy?.(6);
+              return;
+            }
             if (r?.isRotating?.()) return;
             const cell = (r?.selectedKey && !r?.stagedMove) ? st?.getCell?.(r.selectedKey) : null;
             if (cell?.bard && !cell.bard.tombStone) {
@@ -831,9 +848,18 @@
             }
           }),
 
-          // Slot 5: Select <-> Place (SPC)
+          // Slot 5: Select <-> Place (SPC) (or Flip Book: Start / End)
           mk('pr-sel', 'SPC', true, () => {
             const r = global.PolyerisRenderer;
+            if (r?.isInFlipBook?.()) {
+              const atStart = !r.canStepFlipBookBackward?.();
+              return {
+                text: atStart ? 'End' : 'Start',
+                yOff: 3, color: '#fff700',
+                borderColor: atStart ? '#ff9214' : '#10f000',
+                isDouble: atStart
+              };
+            }
             const canToggleJoint = !!(r?.stagedMove?.altStep1Key && r.cursorKey === r.stagedMove.toKey);
             const inPlace = !!(r && (((r.selectedKey && !r.stagedMove) || canToggleJoint) || (r.isInRecruitPlacementMode?.() && !r.stagedRecruit)));
             const isValidPlace = inPlace && (
@@ -851,6 +877,10 @@
           }, () => {
             const r = global.PolyerisRenderer;
             if (!r) return;
+            if (r.isInFlipBook?.()) {
+              r.jumpFlipBookStartOrEnd?.();
+              return;
+            }
             const canToggleJoint = !!(r.stagedMove?.altStep1Key && r.cursorKey === r.stagedMove.toKey);
             if ((r.selectedKey && !r.stagedMove) || canToggleJoint || r.isInRecruitPlacementMode?.()) {
               r.placeAtCursor();
@@ -867,6 +897,9 @@
             }
             if (global.PolyerisRenderer?.isInFlipBook?.()) {
               return { text: 'Next', yOff: 3, color: '#fff700', borderColor: '#ff9214', isDouble: true };
+            }
+            if (global.PolyerisState?.gameOver && !global.PolyerisTurnFX?.isBusy?.() && !global.PolyerisRenderer?.isRotating?.()) {
+              return { lines: ['End', 'Match'], yOff: 3, borderColor: '#ff9214', isDouble: true };
             }
             if (global.PolyerisRecruitCanvas?.isOpen?.() || global.PolyerisState?.pendingPromotion) {
               return { text: 'Confirm', yOff: 3, borderColor: '#10f000', isDouble: false };
@@ -905,6 +938,11 @@
         global.RoomStatCanvas.onArrow(dir);
         return;
       }
+      if (global.PolyerisEndMatch?.isStatOpen?.()) {
+        global.PolyerisEndMatch.handleStatArrow?.(dir);
+        return;
+      }
+      if (global.PolyerisEndMatch?.isPopupOpen?.() || global.PolyerisEndMatch?.isEndingMatch) return;
       if (this.active && !this._hubConfirmOpen && !this._textPopup && this.getCurrentPageTitle() === 'Local Players') {
         this.onLocalPlayerArrow?.(dir);
         return;
@@ -925,6 +963,9 @@
       if (this._hubConfirmOpen) { this.closeReturnToHubPopup?.(); return; }
       if (global.PolyerisRecruitCanvas?.isOpen?.()) { global.PolyerisRecruitCanvas.onReturn(); return; }
       if (global.RoomStatCanvas?.isOpen?.()) { global.RoomStatCanvas.onReturnPressed(); return; }
+      if (global.PolyerisEndMatch?.isStatOpen?.()) { global.PolyerisEndMatch.exitStatToGameMenu?.(); return; }
+      if (global.PolyerisEndMatch?.isPopupOpen?.()) { global.PolyerisEndMatch.closeVictoryPopup?.(); return; }
+      if (global.PolyerisEndMatch?.isEndingMatch) return;
       if (!this.active) { this.handleMatchCancel(); return; }
       if (this.mode === 'pause') { this.closeSetupMenu(); return; }
       if (this.getCurrentPageTitle() === 'Local Players' && this._rosterPickedUp) {
@@ -942,6 +983,8 @@
       if (this._hubConfirmOpen) { global.HubGameLoader?.unloadCurrentGame?.(); return; }
       if (global.PolyerisRecruitCanvas?.isOpen?.()) { global.PolyerisRecruitCanvas.confirmCurrentSlot(); return; }
       if (global.RoomStatCanvas?.isOpen?.()) { global.RoomStatCanvas.onConfirmPressed(); return; }
+      if (global.PolyerisEndMatch?.isStatOpen?.()) { global.PolyerisEndMatch.exitStatToGameMenu?.(); return; }
+      if (global.PolyerisEndMatch?.isEndingMatch) return;
       if (!this.active) {
         if (this._modalKind === 'promotion' && global.PolyerisState?.pendingPromotion) {
           this.confirmPromotionPopup?.();
@@ -955,6 +998,10 @@
         }
         if (global.PolyerisRenderer?.isInFlipBook?.()) {
           global.PolyerisRenderer.stepFlipBookForward();
+          return;
+        }
+        if (global.PolyerisState?.gameOver && !global.PolyerisTurnFX?.isBusy?.() && !global.PolyerisRenderer?.isRotating?.()) {
+          global.PolyerisEndMatch?.triggerEndMatch?.();
           return;
         }
         const net = global.NetworkP2PManager;
@@ -1031,10 +1078,26 @@
       const st = global.PolyerisState, rules = global.PolyerisRules, net = global.NetworkP2PManager, tl = global.NetTurnLog;
       const title = this.getCurrentPageTitle();
       const inRoom = !!global.RoomStatCanvas?.isOpen?.();
-      const inRoster = this.active && !inRoom && title === 'Local Players' && !this._hubConfirmOpen && !this._textPopup;
-      const wantMode = inRoom ? 'room' : (this.active ? (inRoster ? 'local_players' : 'menu') : 'match');
+      const inStat = !!global.PolyerisEndMatch?.isStatOpen?.();
+      const inRoster = this.active && !inRoom && !inStat && title === 'Local Players' && !this._hubConfirmOpen && !this._textPopup;
+      const wantMode = inRoom ? 'room' : (inStat ? 'stat_canvas' : (this.active ? (inRoster ? 'local_players' : 'menu') : 'match'));
 
       if (this._sidebarMode !== wantMode) this._buildSidebars(wantMode);
+
+      if (wantMode === 'stat_canvas') {
+        const canScroll = (global.PolyerisEndMatch?.statListTrait?.getMaxScroll?.() || 0) > 0;
+        if (this.leftButtons[0]) this.leftButtons[0].ghost = false;
+        if (this.leftButtons[1]) this.leftButtons[1].ghost = !canScroll;
+        if (this.leftButtons[2]) this.leftButtons[2].ghost = !canScroll;
+        if (this.leftButtons[3]) this.leftButtons[3].ghost = true;
+        if (this.leftButtons[4]) this.leftButtons[4].ghost = true;
+        if (this.leftButtons[5]) this.leftButtons[5].ghost = true;
+        if (this.rightButtons[5]) this.rightButtons[5].ghost = false;
+        this.leftList?.layoutChildren?.();
+        this.rightList?.layoutChildren?.();
+        this.engine.root?.updateTransforms?.();
+        return;
+      }
 
       if (wantMode === 'room') {
         const rs = global.RoomStatCanvas?.getButtonStatesForSidebar?.();
@@ -1120,12 +1183,19 @@
           st.hasFlipBookHistory?.()
         );
 
+        const em = global.PolyerisEndMatch;
+        const isPopupOpen = !!em?.isPopupOpen?.();
+        const isEnding = !!(em?.isEndingMatch || ren?.matchEndAnim);
+        const canEndMatch = !hasLogNext && !busy && !isEnding && !inFlipBook && !!(st.gameStarted && st.gameOver && !ren?.matchStartAnim);
+
         if (this.leftButtons[0]) {
-          if (hasLogNext || busy) this.leftButtons[0].ghost = true;
+          if (isPopupOpen) this.leftButtons[0].ghost = false;
+          else if (hasLogNext || busy || isEnding) this.leftButtons[0].ghost = true;
           else if (inFlipBook) this.leftButtons[0].ghost = !ren.canStepFlipBookBackward?.();
           else if (hasCancel) this.leftButtons[0].ghost = false;
           else this.leftButtons[0].ghost = !canEnterFlipBook;
         }
+        if (this.leftButtons[5]) this.leftButtons[5].ghost = this.active || promoOpen || isPopupOpen || isEnding;
 
         const canRec = !!(canAct && !promoOpen && !recruitOpen && !hasStaged && !st.pendingEmergencyRescue);
         const canTarget = !!(st.gameStarted && !st.gameOver && !promoOpen && !recruitOpen && !busy && !inFlipBook);
@@ -1138,10 +1208,11 @@
           this.rightButtons[1].inert = busy;
           this.rightButtons[1].ghost = inFlipBook ? false : (!st.gameStarted || promoOpen || (busy && !isCaptureFx && !isRotating)); // P# Cap:
         }
-        if (this.rightButtons[2]) this.rightButtons[2].ghost = !canRec; // Recruit
-        if (this.rightButtons[3]) this.rightButtons[3].ghost = !canTarget; // Target / Check / Pair
-        if (this.rightButtons[4]) this.rightButtons[4].ghost = promoOpen ? true : !canSelectOrPlace; // Select / Place
-        if (this.rightButtons[5]) this.rightButtons[5].ghost = (hasLogNext || inFlipBook) ? false : !canEnd; // End Turn / Next
+        const canFlipBack = !!(inFlipBook && ren?.canStepFlipBookBackward?.());
+        if (this.rightButtons[2]) this.rightButtons[2].ghost = inFlipBook ? !canFlipBack : !canRec; // Recruit / Back 6
+        if (this.rightButtons[3]) this.rightButtons[3].ghost = inFlipBook ? false : !canTarget; // Target / Check / Pair / Skip 6
+        if (this.rightButtons[4]) this.rightButtons[4].ghost = inFlipBook ? false : (promoOpen ? true : !canSelectOrPlace); // Select / Place / Start / End
+        if (this.rightButtons[5]) this.rightButtons[5].ghost = (hasLogNext || inFlipBook || canEndMatch) ? false : !canEnd; // End Turn / End Match / Next
       }
 
       const canPopPromo = !(net?.isConnected?.() && !net.isLocalPlayersTurn?.()) &&
@@ -1165,10 +1236,11 @@
       this._unbindHotkeys();
       const arrowMap = { w: 'up', arrowup: 'up', s: 'down', arrowdown: 'down', a: 'left', arrowleft: 'left', d: 'right', arrowright: 'right' };
       this._keyHandler = (e) => {
-        if (!this.engine || !this.engine.baseLayerVisible || e.repeat) return;
+        if (!this.engine || !this.engine.baseLayerVisible) return;
+        const k = e.key?.toLowerCase();
+        if (e.repeat && k !== 'i' && k !== 'o') return;
         const tgt = e.target;
         if (tgt && (tgt.closest?.('#tuning-drawer, #metrics-drawer') || ['INPUT', 'TEXTAREA', 'SELECT'].includes(tgt.tagName))) return;
-        const k = e.key?.toLowerCase();
         if (this._textPopup) {
           if (k === 'enter') { e.preventDefault(); this.confirmTextPopup?.(); }
           else if (k === 'escape') { e.preventDefault(); this.cancelTextPopup?.(); }
@@ -1195,6 +1267,10 @@
           }
           const r = global.PolyerisRenderer;
           if (r && !this.rightButtons[4]?.ghost) {
+            if (r.isInFlipBook?.()) {
+              r.jumpFlipBookStartOrEnd?.();
+              return;
+            }
             const canToggleJoint = !!(r.stagedMove?.altStep1Key && r.cursorKey === r.stagedMove.toKey);
             if ((r.selectedKey && !r.stagedMove) || canToggleJoint || r.isInRecruitPlacementMode?.()) r.placeAtCursor();
             else r.selectAtCursor();
@@ -1202,9 +1278,21 @@
           return;
         }
         if (k === 'm') {
-          if (this._modalPopup) return;
+          if (this._modalPopup || global.PolyerisEndMatch?.isStatOpen?.() || global.PolyerisEndMatch?.isPopupOpen?.() || global.PolyerisEndMatch?.isEndingMatch) return;
           if (this.active && global.PolyerisState?.gameStarted) this.closeSetupMenu();
           else if (!this.active) this.openInGamePause();
+          return;
+        }
+        if ((k === 'i' || k === 'o' || k === 'p') && !this.active && !this._modalPopup && !global.PolyerisRecruitCanvas?.isOpen?.() && !global.PolyerisEndMatch?.isStatOpen?.() && !global.PolyerisEndMatch?.isPopupOpen?.() && global.PolyerisState?.gameStarted) {
+          e.preventDefault();
+          const ren = global.PolyerisRenderer;
+          if (!ren) return;
+          if (k === 'p') { ren.resetCamera?.(); }
+          else {
+            const curZoom = global.COSMOS_STATE?.targetZoom ?? ren.targetZoom ?? 1.0;
+            ren.setZoom?.(k === 'i' ? curZoom * 1.15 : curZoom / 1.15, 0, 0);
+          }
+          global.AudioSynth?.playClick?.();
           return;
         }
         if (arrowMap[k]) { e.preventDefault(); this.handleNavArrow(arrowMap[k]); }

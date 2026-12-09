@@ -29,6 +29,7 @@
       this.initUIFramesTab();
       this.initBordersTab();
       if (global.PolyerisPromoTuningLab) global.PolyerisPromoTuningLab.init(this.dom, this.audio, this);
+      if (global.PolyerisMatchLogLab) global.PolyerisMatchLogLab.init(this.dom, this.audio, this);
       this.initKeyboardShortcuts();
     }
 

@@ -471,16 +471,23 @@
       ? (Array.isArray(armedSave.roster) && armedSave.roster.length === 6 ? armedSave.roster : armedSave.snapshot?.roster)
       : null;
     const roster = savedRoster || nyx.roster;
+    const resolvedPlayers = ro ? (armedSave?.snapshot?.players || (nyx.matchStarted ? nyx.players : null)) : null;
     const dupes = ro ? new Set() : nyx.getDuplicateActiveColors();
     const sel = Math.max(0, Math.min(5, this._localPlayersSelectedIdx || 0));
     this._localPlayersSelectedIdx = sel;
 
+    let activeSeen = 0;
     const items = roster.map((slot, idx) => {
       const meta = nyx.getColorMeta(slot.color);
       const isSelected = (idx === sel);
       const isPicked = !ro && isSelected && this._rosterPickedUp;
       const isDupe = !ro && slot.active && dupes.has(slot.color);
-      const levelLabel = !slot.active ? 'Empty' : ((slot.level || 0) === 0 ? 'Human' : `Level ${slot.level}`);
+      const isAdvanced = !!(slot.active && slot.level === 7);
+      const activeIdx = slot.active ? activeSeen++ : -1;
+      const resolvedPlayer = (ro && activeIdx >= 0 && Array.isArray(resolvedPlayers)) ? (resolvedPlayers[activeIdx] || null) : null;
+      const levelLabel = global.NyxNPCPersonality
+        ? global.NyxNPCPersonality.formatRightSubLabel(slot, resolvedPlayer)
+        : (!slot.active ? 'Empty' : ((slot.level || 0) === 0 ? 'Human' : `Level ${slot.level}`));
 
       let borderCol = ro ? '#953ffd' : '#334155';
       if (isPicked) borderCol = '#38bdf8';
@@ -498,12 +505,18 @@
         categoryIndexText: levelLabel,
         polyColor: slot.active ? slot.color : null,
         leftBorderColor: slot.active ? (ro ? '#953ffd' : meta.hex) : (isSelected ? '#ff9214' : (ro ? '#953ffd' : '#475569')),
+        rightBorderColor: isAdvanced ? (isPicked ? '#ff9214' : (ro ? '#953ffd' : '#10f000')) : null,
         color: borderCol,
         isDoubleBorder: isSelected || isPicked,
         isRightSubDoubleOrange: isPicked,
         isLockedPurple: ro || !slot.active,
         ghost: !slot.active,
         allowGhostClick: true,
+        allowRightSubClickWhenReadOnly: true,
+        onRightSubClick: (isAdvanced && !self._rosterPickedUp) ? (rightPod) => {
+          self._localPlayersSelectedIdx = idx;
+          self.openAdvancedNpcControls?.(idx, rightPod);
+        } : null,
         onLeftSubClick: (!ro && slot.active && !self._rosterPickedUp) ? (leftPod) => {
           self._localPlayersSelectedIdx = idx;
           self.openTextPopup({

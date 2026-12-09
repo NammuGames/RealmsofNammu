@@ -174,17 +174,22 @@
       }
     });
 
+    const rightClickable = (!item.isReadOnly || !!item.allowRightSubClickWhenReadOnly) && typeof item.onRightSubClick === 'function';
     const rightPod = new HexNode({
       id: `nyx-rsub-${item.id}`, position: { x: rightX, y: 0 }, wBase: tagW, hBase: 72, apex: 20,
-      orientation: 'flat', inert: true,
+      orientation: 'flat', inert: !rightClickable,
       style: makeStyle(rightCol, item.isRightSubDoubleOrange ? 'rgba(28,18,8,0.95)' : 'rgba(15,23,42,1.0)', !!item.isRightSubDoubleOrange)
     });
+    if (rightClickable) {
+      rightPod.isSidebarButton = true;
+      rightPod.addTrait(new HexTraits.ButtonTrait({ hoverGlowColor: item.rightHoverGlowColor || '#ff9214', onClick: () => item.onRightSubClick(rightPod) }));
+    }
     rightPod.addTrait({
       name: 'rsub-txt',
       render(ctx) {
         ctx.save(); ctx.globalAlpha *= self._alphaOfFrame() * (pod.ghost ? 0.35 : 1.0);
         ctx.font = `400 32px ${FONT_FAMILY()}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillStyle = '#ffffff'; ctx.fillText(item.categoryIndexText || '', 0, 2); ctx.restore();
+        ctx.fillStyle = '#ffffff'; ctx.fillText(item.categoryIndexText || '', 0, 2, tagW - 28); ctx.restore();
       }
     });
     pod.addChild(leftPod); pod.addChild(rightPod);
@@ -213,7 +218,7 @@
       render(ctx) {
         ctx.save(); ctx.globalAlpha *= self._alphaOfFrame();
         ctx.font = `400 30px ${FONT_FAMILY()}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillStyle = '#ffffff'; ctx.fillText(item.valText || '', 0, 2); ctx.restore();
+        ctx.fillStyle = '#ffffff'; ctx.fillText(item.valText || '', 0, 2, 276); ctx.restore();
       }
     });
     pod.addChild(ctr);

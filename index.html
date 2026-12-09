@@ -169,6 +169,7 @@
       <button class="drawer-tab-btn active" data-tab="tab-ui-frames">📐 Frames</button>
       <button class="drawer-tab-btn" data-tab="tab-board-edit">🛠️ Edit</button>
       <button class="drawer-tab-btn" data-tab="tab-promo-tuning">👑 Promo</button>
+      <button class="drawer-tab-btn" data-tab="tab-match-log">📜 Moves</button>
     </div>
 
     <div id="tab-ui-frames" class="drawer-tab-pane active">
@@ -225,6 +226,23 @@
         </div>
       </div>
     </div>
+
+    <div id="tab-match-log" class="drawer-tab-pane">
+      <div class="control-group">
+        <div class="group-title" style="display:flex; justify-content:space-between; align-items:center;">
+          <span>📜 Polyeris Match Moves</span>
+          <button id="btn-refresh-match-log" class="hud-btn" style="padding:2px 8px; font-size:10px;" title="Refresh live match move log">↻ Refresh</button>
+        </div>
+        <div id="match-log-status-badge" style="font-family:monospace; font-size:11px; color:#38bdf8; margin:4px 0 8px 0;">No active match</div>
+        <div id="match-log-preview-box" style="font-family:monospace; font-size:10.5px; background:rgba(15, 23, 42, 0.78); border:1px solid rgba(56, 189, 248, 0.25); border-radius:6px; padding:8px; color:#e2e8f0; line-height:1.45; max-height:290px; overflow-y:auto; white-space:pre-wrap; word-break:break-word; margin-bottom:10px;">Start a Polyeris match to view moves...</div>
+        <button id="btn-copy-match-log-text" class="btn-action-primary" style="margin-top:0; width:100%; justify-content:center;" title="Copy readable turn-by-turn move log and recruit/capture summary">
+          📋 Copy Match Moves (Text)
+        </button>
+        <button id="btn-copy-match-log-json" class="hud-btn" style="margin-top:6px; width:100%; justify-content:center; padding:6px 10px; font-size:11px;" title="Copy lossless FlipBook JSON payload for deep forensic replay">
+          📦 Copy Full Replay (JSON)
+        </button>
+      </div>
+    </div>
   </aside>
 
   <!-- ====================================================================== -->
@@ -253,6 +271,7 @@
   <script src="cells/cheto/Cheto_Geometry_Union.js"></script>
   <script src="cells/cheto/Cheto_Renderer.js"></script>
   <script src="Polyeris_1.0/cells/Polyeris_Promo_Tuning_Lab.js"></script>
+  <script src="Polyeris_1.0/cells/Polyeris_Match_Log_Lab.js"></script>
   <script src="Puzzle_Test_2.5/cells/hex_ui/Tuning_Drawer_Lab.js"></script>
   <script src="Puzzle_Test_2.5/cells/Board_Camera_Controller.js"></script>
   <script src="Puzzle_Test_2.5/cells/Engine_Ticker.js"></script>

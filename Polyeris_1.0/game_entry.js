@@ -16,12 +16,20 @@
     'cells/Polyeris_Rules_1.0.js',
     'cells/Polyeris_Rules_1.1.js',
     'cells/Polyeris_Turn_FX.js',
+    'cells/Polyeris_End_Match.js',
     'cells/Polyeris_Renderer.js',
     'cells/Polyeris_Recruit_Canvas.js',
     'cells/Polyeris_Menu_And_HUD.js',
     'cells/Polyeris_Menu_Pods.js',
     'cells/Polyeris_Menu_Pages.js',
     'cells/Polyeris_Menu_Lobby.js',
+    'cells/Polyeris_Menu_Advanced_NPC.js',
+    'cells/Polyeris_NPC_Geo.js',
+    'cells/Polyeris_NPC_Scratch.js',
+    'cells/Polyeris_NPC_Moves.js',
+    'cells/Polyeris_NPC_AltGenes.js',
+    'cells/Polyeris_NPC_Personality.js',
+    'cells/Polyeris_NPC_Brain.js',
     'cells/Polyeris_NPC.js'
   ];
 
@@ -114,6 +122,7 @@
 
     unmount() {
       global.PolyerisNPC?.cancel?.();
+      global.PolyerisEndMatch?.resetAll?.();
       global.PolyerisTurnFX?.resetAll?.();
       global.PolyerisRecruitCanvas?.close?.({ promotionHandled: true });
       global.PolyerisMenuAndHUD?.unmount?.();

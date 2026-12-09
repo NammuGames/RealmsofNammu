@@ -403,6 +403,7 @@
       ? (Array.isArray(armedSave.roster) && armedSave.roster.length === 6 ? armedSave.roster : armedSave.snapshot?.roster)
       : null;
     const roster = savedRoster || st.roster;
+    const resolvedPlayers = ro ? (armedSave?.snapshot?.players || (st.gameStarted ? st.players : null)) : null;
     const dupeColors = ro ? new Set() : st.getDuplicateActiveColors();
     const dupeShapes = ro ? new Set() : (st.getDuplicateActiveShapes ? st.getDuplicateActiveShapes() : new Set());
     const sel = Math.max(0, Math.min(5, this._rosterSelectedIdx || 0));
@@ -415,8 +416,14 @@
       const isSelected = (idx === sel);
       const isPicked = !ro && isSelected && this._rosterPickedUp;
       const isDupe = !ro && slot.active && (dupeColors.has(slot.colorKey) || dupeShapes.has(normShape));
+      const isAdvanced = !!(slot.active && slot.isNpc && slot.npcLevel === 7);
+      const resolvedPlayer = (ro && slot.active && Array.isArray(resolvedPlayers))
+        ? (resolvedPlayers.find(p => p && p.slotIdx === idx) || null)
+        : null;
       const zShort = math?.ZONE_LABELS?.[idx] || `Zone ${idx + 1}`;
-      const levelLabel = !slot.active ? 'Empty' : (slot.isNpc ? `Level ${slot.npcLevel}` : 'Human');
+      const levelLabel = global.PolyerisNPCPersonality
+        ? global.PolyerisNPCPersonality.formatRightSubLabel(slot, resolvedPlayer)
+        : (!slot.active ? 'Empty' : (slot.isNpc ? `Level ${slot.npcLevel}` : 'Human'));
       if (slot.active) activeOrdinal++;
       const pNum = activeOrdinal;
       const rawCustom = slot.customName !== undefined
@@ -436,12 +443,18 @@
         categoryIndexText: levelLabel,
         chetoPreview: slot.active ? { colorKey: slot.colorKey, shapeKey: slot.shapeKey, orientation: slot.orientation } : null,
         leftBorderColor: slot.active ? (ro ? '#953ffd' : colHex) : (isSelected ? '#ff9214' : (ro ? '#953ffd' : '#475569')),
+        rightBorderColor: isAdvanced ? (isPicked ? '#ff9214' : (ro ? '#953ffd' : '#10f000')) : null,
         color: borderCol,
         isDoubleBorder: isSelected || isPicked,
         isRightSubDoubleOrange: isPicked,
         isLockedPurple: ro || !slot.active,
         ghost: !slot.active,
         allowGhostClick: true,
+        allowRightSubClickWhenReadOnly: true,
+        onRightSubClick: (isAdvanced && !self._rosterPickedUp) ? (rightPod) => {
+          self._rosterSelectedIdx = idx;
+          self.openAdvancedNpcControls?.(idx, rightPod);
+        } : null,
         onLeftSubClick: (!ro && slot.active && !self._rosterPickedUp) ? (leftPod) => {
           self._rosterSelectedIdx = idx;
           self.openTextPopup({
@@ -560,10 +573,13 @@
         slot.shapeKey = nextEntry.shapeKey;
         slot.orientation = nextEntry.orientation;
       } else if (mode === 'level') {
-        const curLvl = slot.isNpc ? (slot.npcLevel || 1) : 0; // 0 = Human, 1..6 = NPC Level
-        const nextLvl = (curLvl + step + 7) % 7;
+        const curLvl = slot.isNpc ? (slot.npcLevel || 1) : 0; // 0 = Human, 1..6 = NPC Level, 7 = Advanced
+        const nextLvl = (curLvl + step + 8) % 8;
         slot.isNpc = nextLvl > 0;
         slot.npcLevel = nextLvl > 0 ? nextLvl : 3;
+        if (nextLvl === 7 && global.PolyerisNPCPersonality) {
+          slot.npcConfig = global.PolyerisNPCPersonality.ensureConfig(slot.npcConfig);
+        }
       }
 
       global.AudioSynth?.playClick?.();

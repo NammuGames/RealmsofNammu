@@ -76,6 +76,7 @@
       this.winner = null; // { playerId, reason: 'line'|'capture'|'draw', lineKeys, capturedKeys }
       this.lastMove = null;
       this.undoStack = [];
+      this.grudge = {};
       this.matchName = '';
 
       this.presets = makeDefaultPresets();
@@ -243,7 +244,10 @@
     cycleSlotLevel(idx, delta = 1) {
       const slot = this.roster[idx];
       if (!slot || !slot.active) return null;
-      slot.level = ((slot.level || 0) + delta + 7) % 7; // 0 (Human) <-> 1..6
+      slot.level = ((slot.level || 0) + delta + 8) % 8; // 0 (Human) <-> 1..6 <-> 7 (Advanced)
+      if (slot.level === 7 && !slot.npcConfig && global.NyxNPCPersonality) {
+        slot.npcConfig = global.NyxNPCPersonality.createDefaultConfig();
+      }
       this.syncConfigFromRoster();
       return slot.level;
     }
@@ -389,8 +393,12 @@
       this.players = activeSlots.map((slot, idx) => {
         const id = idx + 1;
         const meta = getColorMeta(slot.color);
-        const level = Math.max(0, Math.min(6, slot.level || 0));
-        const type = level > 0 ? 'npc' : 'human';
+        const isAdvanced = (slot.level === 7);
+        const resolved = isAdvanced && global.NyxNPCPersonality
+          ? global.NyxNPCPersonality.resolveForMatch(slot.npcConfig)
+          : null;
+        const level = isAdvanced ? (resolved?.level || 4) : Math.max(0, Math.min(6, slot.level || 0));
+        const type = (isAdvanced || level > 0) ? 'npc' : 'human';
         const cname = String(slot.customName || '').trim().slice(0, 12);
         return {
           id,
@@ -399,6 +407,8 @@
           customName: cname,
           type,
           level,
+          isAdvanced,
+          npcTraits: resolved?.traits || null,
           color: meta.color,
           hex: meta.hex,
           glow: meta.glow,
@@ -415,6 +425,7 @@
       this.winner = null;
       this.lastMove = null;
       this.undoStack = [];
+      this.grudge = {};
     }
 
     getActivePlayer() { return this.players[this.activePlayerIndex] || null; }
@@ -436,13 +447,14 @@
       }
       return {
         tiles,
-        players: this.players.map(p => ({ ...p })),
+        players: this.players.map(p => ({ ...p, npcTraits: p.npcTraits ? { ...p.npcTraits } : null })),
         activePlayerIndex: this.activePlayerIndex,
         turnNumber: this.turnNumber,
         round: this.round,
         gameOver: this.gameOver,
         winner: this.winner ? { ...this.winner } : null,
         lastMove: this.lastMove ? { ...this.lastMove } : null,
+        grudge: global.NyxNPCPersonality ? global.NyxNPCPersonality.cloneGrudge(this.grudge) : {},
         ...extra
       };
     }
@@ -454,13 +466,14 @@
         const tile = this.board.get(st.key);
         if (tile) { tile.owner = st.owner; tile.color = st.color; }
       });
-      this.players = (snap.players || []).map(p => ({ ...p }));
+      this.players = (snap.players || []).map(p => ({ ...p, npcTraits: p.npcTraits ? { ...p.npcTraits } : null }));
       this.activePlayerIndex = snap.activePlayerIndex ?? 0;
       this.turnNumber = snap.turnNumber ?? 1;
       this.round = snap.round ?? 1;
       this.gameOver = !!snap.gameOver;
       this.winner = snap.winner ? { ...snap.winner } : null;
       this.lastMove = snap.lastMove ? { ...snap.lastMove } : null;
+      this.grudge = global.NyxNPCPersonality ? global.NyxNPCPersonality.cloneGrudge(snap.grudge) : {};
       return true;
     }
 
@@ -514,6 +527,7 @@
       this.winner = null;
       this.lastMove = null;
       this.undoStack = [];
+      this.grudge = {};
       this.matchName = '';
       this.players = [];
       this.initBoard();

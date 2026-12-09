@@ -83,6 +83,10 @@
       let pinchMidX = 0;
       let pinchMidY = 0;
 
+      const getActiveRenderer = () => (global.NyxRenderer?.mounted && global.NyxRenderer)
+        || (global.PolyerisRenderer?.mounted && global.PolyerisRenderer)
+        || global.BoardRenderer;
+
       const isBoardHit = (t) => {
         const pos = toBackingPos(t.clientX, t.clientY);
         const hit = engine.hitTestNode(engine.root, pos.x, pos.y);
@@ -97,7 +101,8 @@
           touchPanActive = false;
           pinchActive = true;
           pinchStartDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
-          pinchStartZoom = global.BoardRenderer?.targetZoom ?? state.targetZoom ?? 1.0;
+          const activeRen = getActiveRenderer();
+          pinchStartZoom = state.targetZoom ?? activeRen?.targetZoom ?? 1.0;
           pinchMidX = (t0.clientX + t1.clientX) * 0.5;
           pinchMidY = (t0.clientY + t1.clientY) * 0.5;
           global.__LAST_CANVAS_TOUCH_MS = performance.now();
@@ -126,7 +131,8 @@
           const sc = getStageScale();
           if (pinchStartDist > 10 && dist > 10) {
             const nextZoom = pinchStartZoom * (dist / pinchStartDist);
-            if (global.BoardRenderer?.setZoom) global.BoardRenderer.setZoom(nextZoom, 0, 0);
+            const activeRen = getActiveRenderer();
+            if (activeRen?.setZoom) activeRen.setZoom(nextZoom, 0, 0);
             else state.targetZoom = Math.max(0.4, Math.min(2.5, nextZoom));
           }
           state.targetPanX += (midX - pinchMidX) / sc;
@@ -164,8 +170,11 @@
 
       if (btnResetCam) {
         btnResetCam.addEventListener('click', () => {
-          if (global.BoardRenderer) {
-            global.BoardRenderer.resetCamera();
+          const activeRen = (global.NyxRenderer?.mounted && global.NyxRenderer)
+            || (global.PolyerisRenderer?.mounted && global.PolyerisRenderer)
+            || global.BoardRenderer;
+          if (activeRen?.resetCamera) {
+            activeRen.resetCamera();
           } else {
             state.targetPanX = 0;
             state.targetPanY = 0;

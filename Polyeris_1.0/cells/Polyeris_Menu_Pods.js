@@ -73,7 +73,11 @@
     this.setupListContainer();
     this.listContainer.addChild(this.createHeaderPod(title));
     (items || []).forEach(it => {
-      const pod = (it.type === 'preset_name') ? this.createPresetNamePod(it) : this.createBaseButtonPod(it);
+      let pod = null;
+      if (it.type === 'preset_name') pod = this.createPresetNamePod(it);
+      else if (it.type === 'half_stepper') pod = this.createFullStepperPod(it, true);
+      else if (it.type === 'full_stepper') pod = this.createFullStepperPod(it, false);
+      else pod = this.createBaseButtonPod(it);
       if (pod) this.listContainer.addChild(pod);
     });
     this.listTrait.clampScroll?.();
@@ -175,22 +179,83 @@
       }
     });
 
+    const rightClickable = (!item.isReadOnly || !!item.allowRightSubClickWhenReadOnly) && typeof item.onRightSubClick === 'function';
     const rightPod = new HexNode({
       id: `polyeris-rsub-${item.id}`, position: { x: rightX, y: 0 }, wBase: tagW, hBase: 72, apex: 20,
-      orientation: 'flat', inert: true,
+      orientation: 'flat', inert: !rightClickable,
       style: makeStyle(rightCol, item.isRightSubDoubleOrange ? 'rgba(28,18,8,0.95)' : 'rgba(15,23,42,1.0)', !!item.isRightSubDoubleOrange)
     });
+    if (rightClickable) {
+      rightPod.isSidebarButton = true;
+      rightPod.addTrait(new HexTraits.ButtonTrait({ hoverGlowColor: item.rightHoverGlowColor || '#ff9214', onClick: () => item.onRightSubClick(rightPod) }));
+    }
     rightPod.addTrait({
       name: 'rsub-txt',
       render(ctx) {
         ctx.save(); ctx.globalAlpha *= self._alphaOfFrame() * (pod.ghost ? 0.35 : 1.0);
         ctx.font = `400 30px ${FONT_FAMILY()}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillStyle = '#ffffff'; ctx.fillText(item.categoryIndexText || '', 0, 2);
+        ctx.fillStyle = '#ffffff'; ctx.fillText(item.categoryIndexText || '', 0, 2, tagW - 28);
         ctx.restore();
       }
     });
 
     pod.addChild(leftPod); pod.addChild(rightPod);
+    return pod;
+  };
+
+  Proto.createFullStepperPod = function(item, isHalf = false) {
+    const { HexNode, HexTraits } = global, d = this.dims, self = this, ro = !!item.isReadOnly;
+    const col = ro ? '#953ffd' : (item.color || '#10f000');
+    const pod = new HexNode({ id: `polyeris-step-${item.id}`, wBase: d.podW, hBase: d.podH, apex: d.podApex, orientation: 'flat', style: makeStyle(col) });
+    const ctrClickable = !ro && typeof item.onCenterClick === 'function';
+    const ctrCol = ro ? '#953ffd' : (item.isLocked ? '#ff9214' : (ctrClickable ? '#10f000' : '#953ffd'));
+
+    const ctr = new HexNode({
+      id: `polyeris-ctr-${item.id}`, position: { x: 0, y: 0 }, wBase: 320, hBase: 72, apex: 21,
+      orientation: 'flat', style: makeStyle(ctrCol, 'rgba(15,23,42,1.0)', !!item.isLocked)
+    });
+    if (ctrClickable) {
+      ctr.isSidebarButton = true;
+      ctr.addTrait(new HexTraits.ButtonTrait({ onClick: () => item.onCenterClick() }));
+    } else {
+      ctr.inert = true;
+    }
+    ctr.addTrait({
+      name: 'ctr-txt',
+      render(ctx) {
+        ctx.save(); ctx.globalAlpha *= self._alphaOfFrame();
+        ctx.font = `400 30px ${FONT_FAMILY()}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#ffffff'; ctx.fillText(item.valText || '', 0, 2, 276);
+        ctx.restore();
+      }
+    });
+    pod.addChild(ctr);
+
+    const steps = isHalf
+      ? [{ l: '−1', d: -1, x: -250 }, { l: '+1', d: 1, x: 250 }]
+      : [{ l: '−5', d: -5, x: -380 }, { l: '−1', d: -1, x: -250 }, { l: '+1', d: 1, x: 250 }, { l: '+5', d: 5, x: 380 }];
+    steps.forEach(st => {
+      const b = new HexNode({
+        id: `polyeris-st-${item.id}-${st.d}`, position: { x: st.x, y: 0 }, wBase: 72, hBase: 72, apex: 21,
+        orientation: 'flat', style: makeStyle(ro ? '#953ffd' : '#3d6eff', 'rgba(15,23,42,1.0)')
+      });
+      if (!ro) {
+        b.isSidebarButton = true;
+        b.addTrait(new HexTraits.ButtonTrait({ onClick: () => item.onDelta?.(st.d) }));
+      } else {
+        b.ghost = true; b.inert = true;
+      }
+      b.addTrait({
+        name: 'st-txt',
+        render(ctx) {
+          ctx.save(); ctx.globalAlpha *= self._alphaOfFrame() * (b.ghost ? 0.35 : 1.0);
+          ctx.font = `400 30px ${FONT_FAMILY()}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillStyle = '#ffffff'; ctx.fillText(st.l, 0, 2);
+          ctx.restore();
+        }
+      });
+      pod.addChild(b);
+    });
     return pod;
   };
 

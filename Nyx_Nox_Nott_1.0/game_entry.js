@@ -12,6 +12,7 @@
 
   const NYX_SCRIPTS = [
     'cells/Nyx_State.js',
+    'cells/Nyx_NPC_Personality.js',
     'cells/Nyx_Rules.js',
     'cells/Nyx_NPC.js',
     'cells/Nyx_Board_FX.js',
@@ -21,7 +22,8 @@
     'cells/Nyx_Menu_And_HUD.js',
     'cells/Nyx_Menu_Pods.js',
     'cells/Nyx_Menu_Pages.js',
-    'cells/Nyx_Menu_Lobby.js'
+    'cells/Nyx_Menu_Lobby.js',
+    'cells/Nyx_Menu_Advanced_NPC.js'
   ];
 
   const SHARED_PREREQ_SCRIPTS = [

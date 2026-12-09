@@ -1,18 +1,32 @@
 /**
- * @fileoverview Polyeris_1.0/cells/Polyeris_NPC.js - Polyeris NPC AI (Difficulty Levels 1-6)
- * @description Evaluates legal board moves, 2-step Pawn/Bard choices, Bard pairing/splitting,
- * promotions, home-zone recruitment (including emergency 12-pt Queen checkmate rescue),
- * King migration / Tomb Stone reclamation, and check/safety heuristics across NPC levels 1-6.
+ * @fileoverview Polyeris_1.0/cells/Polyeris_NPC.js - Live Polyeris NPC Controller (Set_87 Era 4 Grand Champion)
+ * @description Bridges live PolyerisState / PolyerisRules / PolyerisTurnFX to the evolved 18-gene
+ * zero-GC PolyerisNPCScratch + PolyerisNPCAltGenes + PolyerisNPCBrain (Levels 1-6, all 10 engine fixes).
+ * Bard pairing/splits, castling, promotions, home-zone recruiting, and 27-pt Emergency King Rescue.
  * Strictly adheres to the 500-line hard cap and underscore naming conventions.
  */
 
 (function(global) {
   'use strict';
 
+  const MODE_NAMES = Object.freeze(['single', 'pair', 'piece_only', 'bard_only']);
+
   class PolyerisNPCClass {
     constructor() {
       this._timer = null;
       this._busy = false;
+      this._scratch = null;
+      this._brain = null;
+    }
+
+    _ensureEngine() {
+      if (!this._scratch && global.PolyerisNPCScratch?.PolyerisNPCScratchBoard) {
+        this._scratch = new global.PolyerisNPCScratch.PolyerisNPCScratchBoard();
+      }
+      if (!this._brain && global.PolyerisNPCBrainClass) {
+        this._brain = new global.PolyerisNPCBrainClass();
+      }
+      return !!(this._scratch && this._brain);
     }
 
     cancel() {
@@ -42,119 +56,75 @@
       return true;
     }
 
-    _isAttackedByAnyEnemy(tileKey, ownerSlot, state, rules) {
-      for (let i = 0; i < state.players.length; i++) {
-        const p = state.players[i];
-        if (p.slotIdx === ownerSlot || p.eliminated) continue;
-        if (rules.isSquareAttackedBy(tileKey, p.slotIdx, state)) return true;
-      }
-      return false;
-    }
-
     _pickSafestHomeTile(validTiles, ownerSlot, state, rules) {
       if (!validTiles || !validTiles.length) return null;
-      let best = validTiles[0];
-      let bestScore = -Infinity;
+      let best = validTiles[0], bestScore = -Infinity;
       for (let i = 0; i < validTiles.length; i++) {
-        const k = validTiles[i];
-        const t = state.tiles.get(k);
-        let sc = (t?.depth || 1) * 2; // Prefer slightly deeper/safer home tiles
-        if (this._isAttackedByAnyEnemy(k, ownerSlot, state, rules)) sc -= 40;
+        const k = validTiles[i], t = state.tiles.get(k);
+        let sc = (t?.depth || 1) * 2;
+        for (let p = 0; p < state.players.length; p++) {
+          const pl = state.players[p];
+          if (pl.slotIdx !== ownerSlot && !pl.eliminated && rules.isSquareAttackedBy(k, pl.slotIdx, state)) { sc -= 40; break; }
+        }
         sc += Math.random() * 1.5;
         if (sc > bestScore) { bestScore = sc; best = k; }
       }
       return best;
     }
 
-    _scoreMove(move, level, state, rules, math) {
-      const owner = move.ownerSlot;
-      const player = state.getPlayer(owner);
-      const tgtTile = state.tiles.get(move.toKey);
-      let score = 0;
+    _matchLiveMove(act, moves, geo) {
+      if (!act || !moves.length || act.from < 0 || act.to < 0) return null;
+      const fromKey = geo.idxToKey[act.from];
+      const toKey = geo.idxToKey[act.to];
+      const modeStr = MODE_NAMES[(act.meta >> 4) & 3] || 'single';
+      const wantCastle = (act.meta & 512) !== 0;
+      const wantJoin = (act.meta & 256) !== 0;
+      const wantEP = (act.meta & 128) !== 0;
 
-      // 1. Capture points (paired Cheto+Bard awards both; En Passant against paired enemy captures only the Bard)
-      if (move.isCapture) {
-        const capCell = move.isEnPassant ? state.getCell(move.epCaptureKey) : state.getCell(move.toKey);
-        if (capCell?.piece) {
-          if (move.isEnPassant && capCell.bard && !capCell.bard.tombStone) {
-            score += state.getPieceValue(capCell.bard.type) * 18;
-          } else {
-            score += state.getPieceValue(capCell.piece.type) * 18;
-            if (capCell.bard) score += (state.getPieceValue('bard') + 1) * 18;
-          }
+      // Pass 1: exact match on (fromKey, toKey, moveMode, flags)
+      for (let i = 0; i < moves.length; i++) {
+        const m = moves[i];
+        if (m.fromKey === fromKey && m.toKey === toKey && m.moveMode === modeStr &&
+            !!m.isCastling === wantCastle && !!m.isJoin === wantJoin && !!m.isEnPassant === wantEP) {
+          return m;
         }
       }
-
-      // 2. Promotion zone entry / advancement (requires active opponent-owned opposing zone)
-      if (tgtTile && move.moveMode !== 'pair' && !move.isJoin && move.pieceType !== 'king' && move.pieceType !== 'queen') {
-        const zInfo = state.zoneOwners?.[tgtTile.zoneIdx];
-        const isActiveOppZone = !!(zInfo && zInfo.state === 'active' && zInfo.ownerSlot !== null && zInfo.ownerSlot !== owner);
-        if (isActiveOppZone && math.isValidPromotionZone(player.homeZone, tgtTile.zoneIdx)) {
-          score += 14 + state.getPieceValue(move.pieceType) * 2;
-        } else if (move.pieceType === 'pawn' || move.pieceType === 'bard') {
-          score += 2.5;
-        }
+      // Pass 2: match on (fromKey, toKey, moveMode)
+      for (let i = 0; i < moves.length; i++) {
+        const m = moves[i];
+        if (m.fromKey === fromKey && m.toKey === toKey && m.moveMode === modeStr) return m;
       }
-
-      // 3. Center control
-      if (tgtTile) {
-        const dist = math.hexDistance(tgtTile.q, tgtTile.r);
-        if (dist <= 6) score += Math.max(0, 6 - dist) * 0.9;
+      // Pass 3: match on (fromKey, toKey)
+      for (let i = 0; i < moves.length; i++) {
+        const m = moves[i];
+        if (m.fromKey === fromKey && m.toKey === toKey) return m;
       }
+      return null;
+    }
 
-      // 4. Castling & Bard join / split synergy
-      if (move.isCastling) score += 8.0;
-      if (move.isJoin) {
-        const tgtCell = state.getCell(move.toKey);
-        const partnerType = move.pieceType === 'bard' ? tgtCell?.piece?.type : move.pieceType;
-        const val = state.getPieceValue(partnerType || 'pawn');
-        score += (val >= 4 ? 5.5 : 1.5);
+    _commitRecruitAction(chosenType, placeKey, cur, isRescue, st, rules, fx) {
+      const spec = { ownerSlot: cur.slotIdx, chosenType, tileKey: placeKey, isEmergencyRescue: isRescue };
+      if (fx?.playRecruitCommit) {
+        fx.playRecruitCommit(spec, () => {
+          this._busy = false;
+          rules.executeRecruit(chosenType, placeKey, st);
+          this._finishNpcAction(false);
+        }, { playFullSpawn: true });
+        return true;
       }
-
-      // 5. Simulation lookahead (level >= 2: King migration, Check delivery, Threat avoidance)
-      if (level >= 2) {
-        const sim = rules.cloneSimState(state);
-        rules.applyMoveToBoard(move, sim);
-
-        if (move.pieceType === 'king' && state.settings.kingMigration) {
-          const mig = rules.applyKingMigration(owner, move.toKey, sim);
-          if (mig) {
-            score += mig.reactivatedCount > 0 ? (45 + mig.reactivatedCount * 16) : 6;
-          }
-        }
-
-        // Check / pressure against opponent Kings
-        for (let i = 0; i < sim.players.length; i++) {
-          const opp = sim.players[i];
-          if (opp.slotIdx === owner || opp.eliminated) continue;
-          if (rules.isKingInCheck(opp.slotIdx, sim)) {
-            score += 12 + level * 2.5;
-          }
-        }
-
-        // Penalize hanging a valuable Cheto on an enemy-attacked tile (level >= 3)
-        if (level >= 3) {
-          const attacked = this._isAttackedByAnyEnemy(move.toKey, owner, sim, rules);
-          if (attacked) {
-            const selfVal = state.getPieceValue(move.pieceType) + (move.moveMode === 'pair' ? 2 : 0);
-            score -= selfVal * (level >= 5 ? 13 : 8);
-          }
-        }
-      }
-
-      // Difficulty noise
-      const noiseScale = [22, 12, 6, 2.8, 0.9, 0.05][Math.max(0, Math.min(5, level - 1))];
-      score += (Math.random() - 0.5) * noiseScale;
-      return score;
+      rules.executeRecruit(chosenType, placeKey, st);
+      if (isRescue) global.AudioSynth?.playReward?.();
+      else global.AudioSynth?.playConfirm?.();
+      this._finishNpcAction(false);
+      return false;
     }
 
     _executeTurnStep() {
       const st = global.PolyerisState;
       const rules = global.PolyerisRules;
-      const math = global.PolyerisBoardMath;
       const ren = global.PolyerisRenderer;
       const fx = global.PolyerisTurnFX;
-      if (!st || !rules || !math || st.gameOver || this._busy) return;
+      if (!st || !rules || st.gameOver || this._busy) return;
       if (global.PolyerisMenuAndHUD?.isOpen?.() || fx?.isBusy?.() || ren?.isRotating?.()) return;
 
       const cur = st.getCurrentPlayer();
@@ -162,34 +132,13 @@
 
       this._busy = true;
       const level = Math.max(1, Math.min(6, cur.npcLevel || 3));
+      const profileOverride = (cur.npcPersonality && global.PolyerisNPCPersonality)
+        ? global.PolyerisNPCPersonality.getEffectiveProfile(level, cur.npcPersonality)
+        : null;
       let asyncFX = false;
 
       try {
-        // A. Emergency Succession: Direct King Spawn (27 pts, un-threatened open home tiles only)
-        if (st.pendingEmergencyRescue && st.pendingEmergencyRescue.ownerSlot === cur.slotIdx) {
-          const tile = this._pickSafestHomeTile(st.pendingEmergencyRescue.validTiles, cur.slotIdx, st, rules);
-          if (tile) {
-            const spec = { ownerSlot: cur.slotIdx, chosenType: 'king', tileKey: tile, isEmergencyRescue: true };
-            if (fx?.playRecruitCommit) {
-              asyncFX = true;
-              fx.playRecruitCommit(spec, () => {
-                this._busy = false;
-                rules.executeRecruit('king', tile, st);
-                this._finishNpcAction(false);
-              }, { playFullSpawn: true });
-              return;
-            }
-            rules.executeRecruit('king', tile, st);
-            global.AudioSynth?.playReward?.();
-            this._finishNpcAction(false);
-            return;
-          }
-          rules.declineEmergencyRescue(st);
-          this._finishNpcAction(false);
-          return;
-        }
-
-        // B. Pending Promotion Choice (promotes in place)
+        // A. Pending Promotion Choice (promotes in place)
         if (st.pendingPromotion && st.pendingPromotion.ownerSlot === cur.slotIdx) {
           const pp = st.pendingPromotion;
           const sorted = [...pp.options].sort((a, b) => st.getPieceValue(b) - st.getPieceValue(a));
@@ -199,53 +148,91 @@
           return;
         }
 
-        // C. Evaluate all legal moves & recruitment options (3x recruit costs)
-        const moves = rules.getAllLegalMoves(cur.slotIdx, st);
-        const recruits = rules.getRecruitableTypes(cur.slotIdx, st);
-        let bestRecruitType = null;
-        let bestRecruitScore = -Infinity;
-        if (recruits.length > 0 && (moves.length === 0 || level >= 2)) {
-          const topType = [...recruits].sort((a, b) => st.getPieceValue(b) - st.getPieceValue(a))[0];
-          const val = st.getPieceValue(topType);
-          bestRecruitType = topType;
-          bestRecruitScore = moves.length === 0 ? 999 : (val >= 5 ? 40 : (val >= 3 ? 22 : 10));
+        // B. Emergency Succession: Direct King Spawn (27 pts, un-threatened open home tiles only)
+        if (st.pendingEmergencyRescue && st.pendingEmergencyRescue.ownerSlot === cur.slotIdx) {
+          const validTiles = st.pendingEmergencyRescue.validTiles || rules.getValidHomePlacementTiles('king', cur.slotIdx, st);
+          let tile = null;
+          if (this._ensureEngine()) {
+            this._scratch.syncFromLiveState(st);
+            const act = this._brain.chooseAction(this._scratch, cur.slotIdx, level, profileOverride);
+            if (act && (act.meta & 4096) !== 0 && act.to >= 0) {
+              const cand = this._scratch.geo.idxToKey[act.to];
+              if (validTiles.includes(cand)) tile = cand;
+            }
+          }
+          if (!tile) tile = this._pickSafestHomeTile(validTiles, cur.slotIdx, st, rules);
+          if (tile) {
+            asyncFX = this._commitRecruitAction('king', tile, cur, true, st, rules, fx);
+            return;
+          }
+          rules.declineEmergencyRescue(st);
+          this._finishNpcAction(false);
+          return;
         }
 
-        const scored = moves.map(m => ({ move: m, score: this._scoreMove(m, level, st, rules, math) }));
-        scored.sort((a, b) => b.score - a.score);
-        const poolK = [6, 4, 3, 2, 1, 1][level - 1];
-        const pickPool = scored.slice(0, Math.max(1, Math.min(poolK, scored.length)));
-        const chosenEntry = pickPool[Math.floor(Math.random() * pickPool.length)] || null;
+        // C. Evolved Set_87 Decision (Sync live state -> Zero-GC Scratch -> 18-Gene Era 4 Brain)
+        let chosenMove = null;
+        let desiredPromo = null;
+        let recruitChoice = null;
 
-        if (bestRecruitType && (!chosenEntry || bestRecruitScore > chosenEntry.score)) {
-          const tiles = rules.getValidHomePlacementTiles(bestRecruitType, cur.slotIdx, st);
-          const placeKey = this._pickSafestHomeTile(tiles, cur.slotIdx, st, rules);
-          if (placeKey) {
-            const spec = { ownerSlot: cur.slotIdx, chosenType: bestRecruitType, tileKey: placeKey, isEmergencyRescue: false };
-            if (fx?.playRecruitCommit) {
-              asyncFX = true;
-              fx.playRecruitCommit(spec, () => {
-                this._busy = false;
-                rules.executeRecruit(bestRecruitType, placeKey, st);
-                this._finishNpcAction(false);
-              }, { playFullSpawn: true });
-              return;
+        if (this._ensureEngine()) {
+          this._scratch.syncFromLiveState(st);
+          const act = this._brain.chooseAction(this._scratch, cur.slotIdx, level, profileOverride);
+          if (act) {
+            const S = global.PolyerisNPCScratch;
+            if ((act.meta & 2048) !== 0) {
+              const pName = S.PIECE_NAMES[act.meta & 15];
+              const tileKey = act.to >= 0 ? this._scratch.geo.idxToKey[act.to] : null;
+              if (pName && tileKey) {
+                const validTiles = rules.getValidHomePlacementTiles(pName, cur.slotIdx, st);
+                if (validTiles.includes(tileKey)) {
+                  recruitChoice = { type: pName, tileKey };
+                } else if (validTiles.length > 0) {
+                  recruitChoice = { type: pName, tileKey: this._pickSafestHomeTile(validTiles, cur.slotIdx, st, rules) };
+                }
+              }
+            } else {
+              const moves = rules.getAllLegalMoves(cur.slotIdx, st);
+              chosenMove = this._matchLiveMove(act, moves, this._scratch.geo);
+              const promoId = (act.meta >> 13) & 15;
+              if (promoId > 0) desiredPromo = S.PIECE_NAMES[promoId] || null;
+              if (!chosenMove && moves.length > 0) chosenMove = moves[0];
             }
-            rules.executeRecruit(bestRecruitType, placeKey, st);
-            global.AudioSynth?.playConfirm?.();
-            this._finishNpcAction(false);
-            return;
           }
         }
 
-        if (chosenEntry) {
-          const mv = chosenEntry.move;
+        // Fallback safety if engine unavailable or returned null while legal actions exist
+        if (!recruitChoice && !chosenMove) {
+          const moves = rules.getAllLegalMoves(cur.slotIdx, st);
+          if (moves.length > 0) {
+            chosenMove = moves[0];
+          } else {
+            const recruits = rules.getRecruitableTypes(cur.slotIdx, st);
+            if (recruits.length > 0) {
+              const topType = [...recruits].sort((a, b) => st.getPieceValue(b) - st.getPieceValue(a))[0];
+              const tiles = rules.getValidHomePlacementTiles(topType, cur.slotIdx, st);
+              const placeKey = this._pickSafestHomeTile(tiles, cur.slotIdx, st, rules);
+              if (placeKey) recruitChoice = { type: topType, tileKey: placeKey };
+            }
+          }
+        }
+
+        if (recruitChoice && recruitChoice.tileKey) {
+          asyncFX = this._commitRecruitAction(recruitChoice.type, recruitChoice.tileKey, cur, false, st, rules, fx);
+          return;
+        }
+
+        if (chosenMove) {
+          const mv = chosenMove;
           const commitMove = () => {
             const res = rules.executeMove(mv, st);
             if (res?.migration) ren?.invalidateBackground?.();
             if (res?.status === 'pending_promotion' && st.pendingPromotion?.ownerSlot === cur.slotIdx) {
-              const sorted = [...st.pendingPromotion.options].sort((a, b) => st.getPieceValue(b) - st.getPieceValue(a));
-              rules.executePromotion(sorted[0], null, st);
+              const opts = st.pendingPromotion.options || [];
+              const pick = (desiredPromo && opts.includes(desiredPromo))
+                ? desiredPromo
+                : [...opts].sort((a, b) => st.getPieceValue(b) - st.getPieceValue(a))[0];
+              rules.executePromotion(pick, null, st);
               global.AudioSynth?.playReward?.();
             }
             this._finishNpcAction(false);
@@ -283,6 +270,12 @@
       ren?.ensureValidCursor?.(true);
       ren?.syncViewToActivePlayer?.(false);
       global.PolyerisMenuAndHUD?.syncAll?.();
+      if (st?.gameOver) {
+        if (st.endReason === 'draw') global.AudioSynth?.playGameOver?.();
+        else global.AudioSynth?.playReward?.();
+        global.PolyerisEndMatch?.scheduleVictoryPopup?.();
+        return;
+      }
       this.scheduleIfNeeded(fastFollowup ? 260 : 460);
     }
   }

@@ -384,10 +384,23 @@
       hostItem = { type: 'base', id: 'pause-pass-host', title: 'Pass Host', color: '#953ffd', ghost: true, isReadOnly: true };
     }
 
+    const drawBtn = global.PolyerisEndMatch?.getDrawButtonState?.()
+      || { title: 'Offer Draw', color: '#953ffd', isDouble: false, ghost: true };
+    const drawItem = {
+      type: 'base', id: 'pause-offer-draw',
+      title: drawBtn.title,
+      color: drawBtn.color,
+      isDoubleBorder: !!drawBtn.isDouble,
+      ghost: !!drawBtn.ghost,
+      isReadOnly: !!drawBtn.ghost,
+      onClick: () => { if (!drawBtn.ghost) global.PolyerisEndMatch?.handlePauseDrawClick?.(); }
+    };
+
     this.renderColumn('Game Paused', [
       { type: 'base', id: 'pause-info', title: infoTitle, color: '#38bdf8', isReadOnly: true },
       { type: 'base', id: 'pause-resume', title: '▶ Resume Game', color: '#00ff88', isDoubleBorder: true, onClick: () => self.closeSetupMenu() },
       hostItem,
+      drawItem,
       {
         type: 'base', id: 'pause-leave', title: 'Leave Match', color: '#ff9214',
         onClick: () => {

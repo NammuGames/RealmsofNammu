@@ -225,6 +225,7 @@
         ct.color = null;
       });
       player.captures += capResult.pairsCount;
+      global.NyxNPCPersonality?.recordMoveEvents?.(state, player, capturedInfo, q, r);
 
       const winLen = state.winLength || 5;
       const winLines = this.findAllWinningLines(state.board, q, r, player.id, winLen, allowDiag);

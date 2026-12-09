@@ -18,11 +18,18 @@
     chevronSpacing: 562
   };
 
+  const WINNER_DEFAULTS = {
+    emblemSize: 48,
+    emblemSpacing: 246,
+    emblemYOffset: -2
+  };
+
   class PolyerisPromoTuningLabClass {
     constructor() {
       this.audio = null;
       this.drawerLab = null;
       this._initialized = false;
+      this._winnerToggleBtn = null;
     }
 
     _getConfig() {
@@ -54,8 +61,50 @@
       }
     }
 
-    _makeSliderRow(labelText, key, min, max, step) {
-      const cfg = this._getConfig();
+    _getWinnerConfig() {
+      if (global.PolyerisEndMatch?.getWinnerPopupConfig) {
+        return global.PolyerisEndMatch.getWinnerPopupConfig();
+      }
+      if (global.COSMOS_STATE) {
+        global.COSMOS_STATE.winnerPopupConfig = Object.assign(
+          {},
+          WINNER_DEFAULTS,
+          global.COSMOS_STATE.winnerPopupConfig || {}
+        );
+        return global.COSMOS_STATE.winnerPopupConfig;
+      }
+      return Object.assign({}, WINNER_DEFAULTS);
+    }
+
+    _applyWinnerPatch(patch) {
+      if (global.COSMOS_STATE) {
+        global.COSMOS_STATE.winnerPopupConfig = Object.assign(
+          {},
+          WINNER_DEFAULTS,
+          global.COSMOS_STATE.winnerPopupConfig || {},
+          patch
+        );
+      }
+      if (global.PolyerisEndMatch?.setWinnerPopupConfig) {
+        global.PolyerisEndMatch.setWinnerPopupConfig(patch);
+      }
+    }
+
+    syncWinnerButtonState() {
+      const btn = this._winnerToggleBtn;
+      if (!btn) return;
+      const isOpen = !!global.PolyerisEndMatch?.isPopupOpen?.();
+      btn.textContent = isOpen ? '✖ Close Winner Pop-up' : '🏆 Open Winner Pop-up';
+      btn.style.borderColor = isOpen ? '#ff9214' : '';
+      btn.style.color = isOpen ? '#ff9214' : '';
+    }
+
+    _makeSliderRow(labelText, key, min, max, step, opts = {}) {
+      const cfg = opts.getConfig ? opts.getConfig() : this._getConfig();
+      const defaults = opts.defaults || DEFAULT_CONFIG;
+      const prefix = opts.prefix || 'promo';
+      const applyFn = opts.applyPatch || ((p) => this._applyPatch(p));
+
       const row = document.createElement('div');
       row.className = 'slider-row';
       row.style.marginTop = '6px';
@@ -67,22 +116,22 @@
       lbl.textContent = labelText;
       const valSpan = document.createElement('span');
       valSpan.className = 'slider-val';
-      valSpan.id = `val-promo-${key}`;
-      valSpan.textContent = `${cfg[key] ?? DEFAULT_CONFIG[key]} px`;
+      valSpan.id = `val-${prefix}-${key}`;
+      valSpan.textContent = `${cfg[key] ?? defaults[key]} px`;
       hdr.appendChild(lbl);
       hdr.appendChild(valSpan);
 
       const inp = document.createElement('input');
       inp.type = 'range';
-      inp.id = `slider-promo-${key}`;
+      inp.id = `slider-${prefix}-${key}`;
       inp.min = String(min);
       inp.max = String(max);
       inp.step = String(step);
-      inp.value = String(cfg[key] ?? DEFAULT_CONFIG[key]);
+      inp.value = String(cfg[key] ?? defaults[key]);
       inp.addEventListener('input', () => {
         const num = Number(inp.value);
         valSpan.textContent = `${num} px`;
-        this._applyPatch({ [key]: num });
+        applyFn({ [key]: num });
       });
 
       row.appendChild(hdr);
@@ -119,6 +168,38 @@
       container.appendChild(this._makeSliderRow('Chevron Size', 'chevronSize', 32, 200, 1));
       container.appendChild(this._makeSliderRow('Chevron Spacing', 'chevronSpacing', 120, 680, 2));
 
+      this._addSectionTitle(container, '🏆 Polyeris Winner Pop-up');
+      const winBtn = document.createElement('button');
+      winBtn.id = 'btn-toggle-polyeris-winner-popup';
+      winBtn.className = 'hud-btn';
+      winBtn.style.width = '100%';
+      winBtn.style.justifyContent = 'center';
+      winBtn.style.padding = '7px 10px';
+      winBtn.style.marginBottom = '8px';
+      winBtn.style.fontWeight = '600';
+      winBtn.addEventListener('click', () => {
+        if (!global.PolyerisEndMatch?.togglePreviewVictoryPopup) {
+          this.audio?.playCancel?.();
+          global.GameState?.showToast?.('Open Polyeris first to preview the Winner Pop-up');
+          return;
+        }
+        global.PolyerisEndMatch.togglePreviewVictoryPopup();
+        this.syncWinnerButtonState();
+      });
+      this._winnerToggleBtn = winBtn;
+      this.syncWinnerButtonState();
+      container.appendChild(winBtn);
+
+      const winOpts = {
+        prefix: 'winner',
+        defaults: WINNER_DEFAULTS,
+        getConfig: () => this._getWinnerConfig(),
+        applyPatch: (p) => this._applyWinnerPatch(p)
+      };
+      container.appendChild(this._makeSliderRow('Emblem Size', 'emblemSize', 10, 90, 1, winOpts));
+      container.appendChild(this._makeSliderRow('Emblem Spacing', 'emblemSpacing', 80, 640, 2, winOpts));
+      container.appendChild(this._makeSliderRow('Emblem Y-Offset', 'emblemYOffset', -90, 60, 1, winOpts));
+
       pane.addEventListener('keydown', (e) => {
         if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
           e.stopPropagation();
@@ -127,9 +208,12 @@
 
       if (btnCopy) {
         btnCopy.addEventListener('click', () => {
-          const text = JSON.stringify(this._getConfig(), null, 2);
+          const text = JSON.stringify({
+            promoPopup: this._getConfig(),
+            winnerPopup: this._getWinnerConfig()
+          }, null, 2);
           if (this.drawerLab?._copyTextWithFeedback) {
-            this.drawerLab._copyTextWithFeedback(text, btnCopy, '📋 Promotion Pop-up config copied as JSON!');
+            this.drawerLab._copyTextWithFeedback(text, btnCopy, '📋 Promo & Winner Pop-up config copied as JSON!');
           } else if (navigator.clipboard?.writeText) {
             navigator.clipboard.writeText(text).catch(() => {});
           }

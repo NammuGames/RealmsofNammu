@@ -78,6 +78,31 @@
       return (1.0 / boxRatio) * (global.COSMOS_STATE?.zoomBaseScale ?? 0.66);
     }
 
+    getZoomLimits(boardR = null) {
+      const base = this.getStandardZoom(boardR), cs = global.COSMOS_STATE || {};
+      return { minZoom: Math.max(0.15, base * (1.0 - (cs.zoomOutBuffer ?? 0.20))), maxZoom: Math.max(0.3, cs.zoomClosestTile ?? 1.50) };
+    }
+
+    setZoom(newZoom, cursorX = 0, cursorY = 0) {
+      if (global.COSMOS_STATE?.cameraLocked) return;
+      const { minZoom, maxZoom } = this.getZoomLimits();
+      const cs = global.COSMOS_STATE;
+      const curZoom = cs?.targetZoom ?? this.targetZoom;
+      const curPanX = cs?.targetPanX ?? this.targetPanX;
+      const curPanY = cs?.targetPanY ?? this.targetPanY;
+      const clamped = Math.max(minZoom, Math.min(maxZoom, newZoom));
+      if (cursorX !== null && cursorY !== null && curZoom > 0) {
+        const wx = (cursorX - curPanX) / curZoom, wy = (cursorY - curPanY) / curZoom;
+        this.targetPanX = cursorX - (wx * clamped);
+        this.targetPanY = cursorY - (wy * clamped);
+      } else {
+        this.targetPanX = curPanX;
+        this.targetPanY = curPanY;
+      }
+      this.targetZoom = clamped;
+      if (cs) { cs.targetZoom = clamped; cs.targetPanX = this.targetPanX; cs.targetPanY = this.targetPanY; }
+    }
+
     resetCamera() {
       const std = this.getStandardZoom();
       this.zoom = std;

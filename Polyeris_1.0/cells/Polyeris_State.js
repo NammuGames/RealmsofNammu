@@ -211,7 +211,9 @@
       this.gameStarted = false;
       this.gameOver = false;
       this.winnerSlot = null;
-      this.endReason = null;             // 'last_standing' | 'stalemate' | null
+      this.endReason = null;             // 'last_standing' | 'draw' | null
+      this.eliminationCount = 0;
+      this.drawOffer = null;             // { proposerSlot, acceptedSlots: number[] } | null
 
       this._initGeometry();
     }
@@ -377,6 +379,8 @@
       this.gameOver = false;
       this.winnerSlot = null;
       this.endReason = null;
+      this.eliminationCount = 0;
+      this.drawOffer = null;
       this.pendingStep = null;
       this.pendingPromotion = null;
       this.pendingRecruit = null;
@@ -480,6 +484,8 @@
       this.gameOver = false;
       this.winnerSlot = null;
       this.endReason = null;
+      this.eliminationCount = 0;
+      this.drawOffer = null;
 
       this.zoneOwners = Array.from({ length: 6 }, () => ({ state: 'neutral', ownerSlot: null }));
 
@@ -492,6 +498,10 @@
         this.zoneOwners[z] = { state: 'active', ownerSlot: z };
 
         const cname = String(slot.customName || (slot.name && !/^Player \d+$/.test(slot.name) ? slot.name : '')).trim().slice(0, 12);
+        const isAdv = !!(slot.isNpc && slot.npcLevel === 7);
+        const resolvedAdv = (isAdv && global.PolyerisNPCPersonality)
+          ? global.PolyerisNPCPersonality.resolveForMatch(slot.npcConfig)
+          : null;
         this.players.push({
           slotIdx: z,
           name: cname || slot.name || `Player ${z + 1}`,
@@ -501,9 +511,13 @@
           shapeKey: this.normalizeShapeKey(slot.shapeKey || 'triangle'),
           orientation: slot.orientation || 'pointy',
           isNpc: !!slot.isNpc,
-          npcLevel: slot.npcLevel || 3,
+          npcLevel: resolvedAdv ? resolvedAdv.level : Math.max(1, Math.min(6, slot.npcLevel || 3)),
+          isAdvanced: isAdv,
+          npcPersonality: resolvedAdv ? resolvedAdv.personality : null,
           points: 0,
+          totalPointsEarned: 0,
           eliminated: false,
+          eliminationOrder: null,
           inCheck: false
         });
 
@@ -579,7 +593,8 @@
         pendingStep: cp(this.pendingStep), pendingPromotion: cp(this.pendingPromotion),
         pendingRecruit: cp(this.pendingRecruit), pendingEmergencyRescue: cp(this.pendingEmergencyRescue),
         gameStarted: !!this.gameStarted, gameOver: !!this.gameOver,
-        winnerSlot: this.winnerSlot, endReason: this.endReason
+        winnerSlot: this.winnerSlot, endReason: this.endReason,
+        eliminationCount: this.eliminationCount || 0, drawOffer: cp(this.drawOffer)
       };
     }
 
@@ -945,7 +960,11 @@
       }
       this._nextPieceId = snap._nextPieceId || 1;
       this.matchName = snap.matchName || '';
-      this.players = cp(snap.players, []).map(p => Object.assign({}, p, { shapeKey: this.normalizeShapeKey(p.shapeKey) }));
+      this.players = cp(snap.players, []).map(p => Object.assign({}, p, {
+        shapeKey: this.normalizeShapeKey(p.shapeKey),
+        totalPointsEarned: p.totalPointsEarned ?? p.points ?? 0,
+        eliminationOrder: p.eliminationOrder ?? null
+      }));
       this.turnOrder = Array.isArray(snap.turnOrder) ? snap.turnOrder.slice() : [];
       this.turnNumber = snap.turnNumber || 1;
       this.syncTurnCursorFromTurnNumber();
@@ -968,6 +987,8 @@
       this.gameOver = !!snap.gameOver;
       this.winnerSlot = snap.winnerSlot ?? null;
       this.endReason = snap.endReason || null;
+      this.eliminationCount = Number(snap.eliminationCount) || 0;
+      this.drawOffer = cp(snap.drawOffer);
       this.syncDerivedState();
       return true;
     }

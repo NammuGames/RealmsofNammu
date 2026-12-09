@@ -65,6 +65,7 @@
       this.legalMoves = [];
       this.stagedMove = null;
       this.stagedPreviewMoves = [];
+      this._committingPreview = null;
       this.stagedTetherAlpha = 0.0;
       this.stagedRecruit = null; // { chosenType, tileKey, isEmergencyRescue }
 
@@ -139,6 +140,7 @@
       this.legalMoves = [];
       this.stagedMove = null;
       this.stagedPreviewMoves = [];
+      this._committingPreview = null;
       this.stagedTetherAlpha = 0.0;
       this.stagedRecruit = null;
       this._hoverPathCacheKey = null;
@@ -326,6 +328,64 @@
       }
       this._triggerFlipPathRipples(prevCausal, true);
       return this.exitFlipBook(false);
+    }
+
+    _applyFlipBookTarget(targetIdx, isForward = false) {
+      const state = global.PolyerisState;
+      const prevCausal = this._lastFlipCausalPath || null;
+      this.flipBookIdx = targetIdx;
+      const res = state.restoreFlipBookFrame(this.flipBookIdx, global.PolyerisRules);
+      const causalPath = res?.causalPath || null;
+      this._lastFlipCausalPath = causalPath;
+      const activeBefore = state.getCurrentPlayer?.();
+      this.capInspectSlot = causalPath?.ownerSlot ?? activeBefore?.slotIdx ?? this.capInspectSlot;
+      this._triggerFlipPathRipples(isForward ? prevCausal : causalPath, isForward);
+      this.invalidateBackground();
+      global.AudioSynth?.playClick?.();
+      global.PolyerisMenuAndHUD?.syncAll?.();
+      return true;
+    }
+
+    stepFlipBookBackwardBy(steps = 6) {
+      if (this.flipBookIdx === null) return false;
+      const n = Math.max(1, Math.round(steps) || 1);
+      let target = this.flipBookIdx;
+      for (let i = 0; i < n; i++) {
+        const prev = this._findPrevNonEmptyFlipIdx(target);
+        if (prev < 0) break;
+        target = prev;
+      }
+      if (target === this.flipBookIdx) return false;
+      return this._applyFlipBookTarget(target, false);
+    }
+
+    stepFlipBookForwardBy(steps = 6) {
+      if (this.flipBookIdx === null) return false;
+      const n = Math.max(1, Math.round(steps) || 1);
+      let target = this.flipBookIdx;
+      for (let i = 0; i < n; i++) {
+        const next = this._findNextNonEmptyFlipIdx(target);
+        if (next < 0) {
+          this._triggerFlipPathRipples(this._lastFlipCausalPath || null, true);
+          return this.exitFlipBook(false);
+        }
+        target = next;
+      }
+      return this._applyFlipBookTarget(target, true);
+    }
+
+    jumpFlipBookStartOrEnd() {
+      if (this.flipBookIdx === null) return false;
+      if (!this.canStepFlipBookBackward()) {
+        this._triggerFlipPathRipples(this._lastFlipCausalPath || null, true);
+        return this.exitFlipBook(false);
+      }
+      const firstIdx = this._findNextNonEmptyFlipIdx(-1);
+      if (firstIdx < 0 || firstIdx === this.flipBookIdx) {
+        this._triggerFlipPathRipples(this._lastFlipCausalPath || null, true);
+        return this.exitFlipBook(false);
+      }
+      return this._applyFlipBookTarget(firstIdx, false);
     }
 
     exitFlipBook(silent = false) {
@@ -651,10 +711,12 @@
       if (this.stagedMove) {
         const mv = this.stagedMove;
         const ghostAlpha = 0.55 * Math.max(0.0, Math.min(1.0, this.stagedTetherAlpha || 1.0));
+        const commitMoves = (this.stagedPreviewMoves || []).slice();
         this.stagedMove = null;
         this.stagedPreviewMoves = [];
         this.stagedTetherAlpha = 0.0;
         if (global.PolyerisTurnFX?.playMoveCommit) {
+          this._committingPreview = { ownerSlot: mv.ownerSlot, fromKey: mv.fromKey, toKey: mv.toKey, moves: commitMoves, move: mv };
           global.PolyerisTurnFX.playMoveCommit(mv, () => {
             const res = rules.executeMove(mv, state);
             if (res?.migration) this.invalidateBackground();
@@ -680,6 +742,36 @@
       const fitH = (frameH * 0.92) / (metrics.spanV * this.baseHexRadius);
       const fitW = (frameW * 0.92) / (metrics.spanH * this.baseHexRadius);
       return Math.max(0.35, Math.min(1.0, fitH, fitW));
+    }
+
+    getZoomLimits() {
+      const dims = this.engine?.boardFrame?.dimensions;
+      const base = this.getStandardZoom(dims?.wBase || 900, dims?.hBase || 790);
+      const cs = global.COSMOS_STATE || {};
+      return {
+        minZoom: Math.max(0.15, base * (1.0 - (cs.zoomOutBuffer ?? 0.20))),
+        maxZoom: Math.max(1.5, cs.zoomClosestTile ?? 1.50, base * 3.0)
+      };
+    }
+
+    setZoom(newZoom, cursorX = 0, cursorY = 0) {
+      if (global.COSMOS_STATE?.cameraLocked) return;
+      const { minZoom, maxZoom } = this.getZoomLimits();
+      const cs = global.COSMOS_STATE;
+      const curZoom = cs?.targetZoom ?? this.targetZoom;
+      const curPanX = cs?.targetPanX ?? this.targetPanX;
+      const curPanY = cs?.targetPanY ?? this.targetPanY;
+      const clamped = Math.max(minZoom, Math.min(maxZoom, newZoom));
+      if (cursorX !== null && cursorY !== null && curZoom > 0) {
+        const wx = (cursorX - curPanX) / curZoom, wy = (cursorY - curPanY) / curZoom;
+        this.targetPanX = cursorX - (wx * clamped);
+        this.targetPanY = cursorY - (wy * clamped);
+      } else {
+        this.targetPanX = curPanX;
+        this.targetPanY = curPanY;
+      }
+      this.targetZoom = clamped;
+      if (cs) { cs.targetZoom = clamped; cs.targetPanX = this.targetPanX; cs.targetPanY = this.targetPanY; }
     }
 
     resetCamera() {
@@ -830,6 +922,7 @@
       if (this.engine.hasForegroundOverlay?.()) return true;
       if (global.PolyerisMenuAndHUD?.isBlockingBoard?.()) return true;
       if (global.PolyerisRecruitCanvas?.isOpen?.()) return true;
+      if (global.PolyerisEndMatch?.isPopupOpen?.() || global.PolyerisEndMatch?.isStatOpen?.() || global.PolyerisEndMatch?.isEndingMatch) return true;
       return false;
     }
 
@@ -1111,6 +1204,12 @@
       this.ensureValidCursor(true);
       this.syncViewToActivePlayer(false);
       global.PolyerisMenuAndHUD?.syncAll?.();
+      if (st?.gameOver) {
+        if (st.endReason === 'draw') global.AudioSynth?.playGameOver?.();
+        else global.AudioSynth?.playReward?.();
+        global.PolyerisEndMatch?.scheduleVictoryPopup?.();
+        return;
+      }
       if (global.PolyerisState?.pendingPromotion) {
         global.PolyerisMenuAndHUD?.openPromotionChooser?.();
       } else {
@@ -1479,7 +1578,7 @@
      * Renders two counter-rotating tile-sized white hexagon borders over eligible Rook Castling destinations.
      */
     _drawCastlingIndicators(ctx, proj, effR, cState, bz) {
-      if (!this.selectedKey || this.stagedMove || this.isInRecruitPlacementMode?.()) return;
+      if (!this.selectedKey || this.stagedMove || this._committingPreview || this.isInRecruitPlacementMode?.()) return;
       if (this.highlightMode === 'target' && !this._inCheckLockActive) return;
       if (!Array.isArray(this.legalMoves) || !this.legalMoves.some(m => m?.isCastling)) return;
 
@@ -1614,14 +1713,31 @@
       ctx.restore();
     }
 
+    _getStagedConquestPreview(state) {
+      if (!state?.settings?.kingMigration) return null;
+      const mv = this.stagedMove || this._committingPreview?.move;
+      if (!mv || mv.pieceType !== 'king') return null;
+      const tile = state.tiles.get(mv.toKey);
+      if (!tile || tile.zoneIdx < 0) return null;
+      const player = state.getPlayer(mv.ownerSlot);
+      if (!player || player.homeZone === tile.zoneIdx) return null;
+      const zInfo = state.zoneOwners?.[tile.zoneIdx];
+      if (!zInfo || zInfo.state === 'active') return null;
+      const elimSlot = (zInfo.state === 'eliminated' && zInfo.ownerSlot !== null && zInfo.ownerSlot !== undefined)
+        ? zInfo.ownerSlot
+        : null;
+      return { ownerSlot: mv.ownerSlot, newZone: tile.zoneIdx, elimSlot, player };
+    }
+
     /**
      * Draws an attached forward chevron if the rendered CheTo is a live Pawn, Bard, or paired Bard.
      */
-    drawChetoForwardChevron(ctx, pieceX, pieceY, effR, pieceType, hasBard, isTombstoned, owner, state, cState, bz, math, alphaScale = 1.0) {
+    drawChetoForwardChevron(ctx, pieceX, pieceY, effR, pieceType, hasBard, isTombstoned, owner, state, cState, bz, math, alphaScale = 1.0, homeZoneOverride = null) {
       if (!owner || isTombstoned) return;
       if (pieceType !== 'pawn' && pieceType !== 'bard' && !hasBard) return;
       const colorHex = state ? state.getColorHex(owner.colorKey) : '#38bdf8';
-      this._drawForwardChevron(ctx, pieceX, pieceY, effR, owner.homeZone, colorHex, cState, bz, math, alphaScale);
+      const zoneIdx = (homeZoneOverride !== null && homeZoneOverride !== undefined) ? homeZoneOverride : owner.homeZone;
+      this._drawForwardChevron(ctx, pieceX, pieceY, effR, zoneIdx, colorHex, cState, bz, math, alphaScale);
     }
 
     /**
@@ -1644,7 +1760,7 @@
         : '';
       const stagedSig = this.stagedMove
         ? `${this.stagedMove.fromKey}>${this.stagedMove.toKey}:${this.stagedMove.step1Key || ''}:${this.stagedPreviewMoves?.length || 0}`
-        : '';
+        : (this._committingPreview ? `c:${this._committingPreview.fromKey}>${this._committingPreview.toKey}:${this._committingPreview.moves?.length || 0}` : '');
       const cacheKey = `${this._hoverRev || 0}|${this.highlightMode}|${this._inCheckLockActive ? 1 : 0}|${state.turnNumber}|${state.board.size}|${state.getCurrentSlot()}|${this.flipBookIdx ?? ''}|${state.enPassantTarget?.skipKey || ''}|${stagedSig}|${this.selectedKey || ''}|${this.selectedMoveMode || ''}|${this.legalMoves?.length || 0}|${this.cursorKey || ''}|${curSig}`;
       if (this._hoverPathCacheKey === cacheKey && this._hoverPathCacheMap) {
         return this._hoverPathCacheMap;
@@ -1657,6 +1773,9 @@
       if (this.stagedMove) {
         sourceOwnerSlot = this.stagedMove.ownerSlot;
         movesToShow = this.stagedPreviewMoves || [];
+      } else if (this._committingPreview) {
+        sourceOwnerSlot = this._committingPreview.ownerSlot;
+        movesToShow = this._committingPreview.moves || [];
       } else if (this.selectedKey) {
         const sc = state.getCell(this.selectedKey);
         if (sc?.piece && !sc.piece.tombStone) {
@@ -2060,20 +2179,31 @@
       turnFX?.renderUnderChetos?.(ctx, this, state, math, cState, bz, effR);
 
       // 8. Pawn / Bard Forward Direction Chevron Indicators (layered directly under CheTos)
+      const conquestPreview = this._getStagedConquestPreview(state);
       const tLog = global.NetTurnLog;
       if (tLog && tLog.gameId === 'polyeris' && tLog.active) tLog.update();
       for (const [key, cell] of state.board.entries()) {
-        if (!cell || !cell.piece || cell.piece.tombStone) continue;
+        if (!cell || !cell.piece) continue;
         if (turnFX?.isTileHidden?.(key)) continue;
         const tAlpha = (tLog && tLog.gameId === 'polyeris') ? tLog.getTileAlpha(key) : 1.0;
         if (tAlpha <= 0.001) continue;
+        if (cell.piece.tombStone) {
+          if (conquestPreview && conquestPreview.elimSlot !== null && cell.piece.owner === conquestPreview.elimSlot) {
+            const pt = proj(key);
+            if (pt) {
+              this.drawChetoForwardChevron(ctx, pt.x, pt.y, effR, cell.piece.type, !!cell.bard, false, conquestPreview.player, state, cState, bz, math, tAlpha * 0.65, conquestPreview.newZone);
+            }
+          }
+          continue;
+        }
         const origOv = turnFX?.getOriginOverride?.(key);
         const effType = origOv ? origOv.pieceType : cell.piece.type;
         const effBard = origOv ? !!origOv.bardMode : !!(cell.bard && !cell.bard.tombStone);
         const owner = origOv?.owner || state.getPlayer(cell.piece.owner);
+        const previewZone = (conquestPreview && owner && owner.slotIdx === conquestPreview.ownerSlot) ? conquestPreview.newZone : null;
         const pt = proj(key);
         if (pt) {
-          this.drawChetoForwardChevron(ctx, pt.x, pt.y, effR, effType, effBard, false, owner, state, cState, bz, math, tAlpha);
+          this.drawChetoForwardChevron(ctx, pt.x, pt.y, effR, effType, effBard, false, owner, state, cState, bz, math, tAlpha, previewZone);
         }
       }
 
@@ -2173,7 +2303,8 @@
           const gp = proj(gs.key);
           if (!gp) continue;
           const gAlpha = gs.isRecruit ? (this.stagedRecruit ? 0.92 : 0.72) : 0.55;
-          this.drawChetoForwardChevron(ctx, gp.x, gp.y, effR, gs.pieceType, !!gs.bardMode, false, gs.owner, state, cState, bz, math, gAlpha);
+          const ghostZone = (conquestPreview && gs.owner?.slotIdx === conquestPreview.ownerSlot) ? conquestPreview.newZone : null;
+          this.drawChetoForwardChevron(ctx, gp.x, gp.y, effR, gs.pieceType, !!gs.bardMode, false, gs.owner, state, cState, bz, math, gAlpha, ghostZone);
           ctx.save();
           ctx.globalAlpha *= gAlpha;
           chetoRender.renderCheto(ctx, gp.x, gp.y, effR, gs.pieceType, {

@@ -152,6 +152,11 @@
       return;
     }
 
+    if (msg.type === 'POLYERIS_DRAW_STATE' || msg.type === 'POLYERIS_DRAW_ACCEPTED') {
+      global.PolyerisEndMatch?.handleRemoteDrawMessage?.(msg);
+      return;
+    }
+
     if (msg.type === 'ROOM_CLOSING') {
       if (this.role === 'guest' && this._isMatchActive()) {
         this.hostOnline = false;

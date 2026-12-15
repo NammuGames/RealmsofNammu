@@ -131,7 +131,7 @@
         mk('pl-left',  'A', false, () => ({ text: '◄', size: 42 }), () => self.handleNavArrow('left'),  'left'),
         mk('pl-right', 'D', false, () => ({ text: '►', size: 42 }), () => self.handleNavArrow('right'), 'right'),
         mk('pl-menu',  'M', false, () => (self._sidebarMode === 'room'
-          ? { text: 'Leave', size: 28, color: '#ff3333', borderColor: '#ff3333' }
+          ? { text: 'Leave', size: 28, borderColor: '#ff3333' }
           : { text: 'Menu' }), () => self.handleSidebarMenu())
       ];
 
@@ -215,7 +215,7 @@
 
           mk('pr-rec', '', true, () => {
             if (global.PolyerisRenderer?.isInFlipBook?.()) {
-              return { text: 'Back 6', yOff: 3, color: '#fff700', borderColor: '#10f000', isDouble: false };
+              return { text: 'Back 6', yOff: 3, borderColor: '#10f000', isDouble: false };
             }
             const recOpen = !!(global.PolyerisRecruitCanvas?.isOpen?.() || global.PolyerisState?.pendingRecruit?.chosenType);
             return { text: 'Recruit', yOff: 3, borderColor: recOpen ? '#ff9214' : '#10f000', isDouble: recOpen };
@@ -230,15 +230,15 @@
           mk('pr-target', '', true, () => {
             const r = global.PolyerisRenderer, st = global.PolyerisState;
             if (r?.isInFlipBook?.()) {
-              return { text: 'Skip 6', yOff: 3, color: '#fff700', borderColor: '#10f000', isDouble: false };
+              return { text: 'Skip 6', yOff: 3, borderColor: '#10f000', isDouble: false };
             }
             const cell = (r?.selectedKey && !r?.stagedMove) ? st?.getCell?.(r.selectedKey) : null;
             if (cell?.bard && !cell.bard.tombStone) {
               const labels = { pair: 'Both', bard_only: 'Bard', piece_only: 'Piece' };
-              return { text: labels[r.selectedMoveMode] || 'Both', yOff: 3, color: '#fff700', borderColor: '#ff9214', isDouble: true };
+              return { text: labels[r.selectedMoveMode] || 'Both', yOff: 3, borderColor: '#ff9214', isDouble: true };
             }
             if (r?.isInCheckLock?.()) {
-              return { text: 'Check', yOff: 3, color: '#ff6b6b', borderColor: '#ff3333', isDouble: true };
+              return { text: 'Check', yOff: 3, borderColor: '#ff3333', isDouble: true };
             }
             const isTgt = !!(r && r.highlightMode === 'target');
             return { text: 'Target', yOff: 3, borderColor: isTgt ? '#ff9214' : '#10f000', isDouble: isTgt };
@@ -255,7 +255,7 @@
             const r = global.PolyerisRenderer;
             if (r?.isInFlipBook?.()) {
               const atStart = !r.canStepFlipBookBackward?.();
-              return { text: atStart ? 'End' : 'Start', yOff: 3, color: '#fff700', borderColor: atStart ? '#ff9214' : '#10f000', isDouble: atStart };
+              return { text: atStart ? 'End' : 'Start', yOff: 3, borderColor: atStart ? '#ff9214' : '#10f000', isDouble: atStart };
             }
             const canToggleJoint = !!(r?.stagedMove?.altStep1Key && r.cursorKey === r.stagedMove.toKey);
             const inPlace = !!(r && (((r.selectedKey && !r.stagedMove) || canToggleJoint) || (r.isInRecruitPlacementMode?.() && !r.stagedRecruit)));
@@ -277,11 +277,11 @@
 
           mk('pr-end', 'ENT', true, () => {
             if (global.PolyerisRenderer?.isInFlipBook?.()) {
-              return { text: 'Next', yOff: 3, color: '#fff700', borderColor: '#ff9214', isDouble: true };
+              return { text: 'Next', yOff: 3, borderColor: '#ff9214', isDouble: true };
             }
             const tl = global.NetTurnLog;
             if (tl && tl.gameId === 'polyeris' && (tl.hasPendingEntries() || tl.active)) {
-              return { text: tl.active ? 'Skip / Next' : 'Next', yOff: 3, color: '#fff700', borderColor: '#ff9214', isDouble: true };
+              return { text: tl.active ? 'Skip / Next' : 'Next', yOff: 3, borderColor: '#ff9214', isDouble: true };
             }
             if (global.PolyerisState?.gameOver && !global.PolyerisTurnFX?.isBusy?.() && !global.PolyerisRenderer?.isRotating?.()) {
               return { lines: ['End', 'Match'], yOff: 3, borderColor: '#ff9214', isDouble: true };
@@ -472,6 +472,7 @@
         global.PolyerisRenderer.exitFlipBook(true);
       }
       host._closeModalPopup?.();
+      global.PolyerisRecruitCanvas?.close?.({ promotionHandled: true });
       global.PolyerisPlayerList?.close?.({ immediate: true, silent: true, skipOnClose: true });
       if (mode === 'setup') host._rosterPickedUp = false;
     },

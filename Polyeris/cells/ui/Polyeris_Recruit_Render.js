@@ -12,7 +12,7 @@
     console.error('[Polyeris_Recruit_Render] Missing PolyerisRecruitCanvasClass; load Polyeris_Recruit_Canvas.js first.');
     return;
   }
-  const { FONT_FAMILY, RECRUIT_SLOTS, BASE_SPACING, BASE_TILE_RADIUS, computeLockedHexApex, createDefaultRecruitCanvasConfig } = Cls._helpers;
+  const { FONT_FAMILY, RECRUIT_SLOTS, BASE_W, BASE_H, BASE_APEX, BASE_SPACING, BASE_TILE_RADIUS, computeLockedHexApex, createDefaultRecruitCanvasConfig } = Cls._helpers;
 
   Proto._buildGridStage = function() {
     const HexNode = global.HexNode;

@@ -52,11 +52,38 @@
       this._lockedCssW = 0;
       this._lockedCssH = 0;
       this.safeInsets = { top: 0, right: 0, bottom: 0, left: 0 };
+      this.visibleRect = { x: 0, y: 0, w: VIRTUAL_BASE_W, h: VIRTUAL_BASE_H };
+      this._safeProbeEl = null;
+    }
+
+    _ensureSafeProbe() {
+      if (typeof document === 'undefined') return null;
+      if (this._safeProbeEl && this._safeProbeEl.isConnected) return this._safeProbeEl;
+      let el = document.getElementById('nammu-safe-area-probe');
+      if (!el && document.body) {
+        el = document.createElement('div');
+        el.id = 'nammu-safe-area-probe';
+        el.style.cssText = 'position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);';
+        document.body.appendChild(el);
+      }
+      this._safeProbeEl = el;
+      return el;
     }
 
     _readSafeInsets() {
       if (typeof document === 'undefined' || typeof getComputedStyle !== 'function') {
         return { top: 0, right: 0, bottom: 0, left: 0 };
+      }
+      const probe = this._ensureSafeProbe();
+      if (probe) {
+        const ps = getComputedStyle(probe);
+        const ppx = (v) => Math.max(0, Math.round(parseFloat(v) || 0));
+        return {
+          top: ppx(ps.paddingTop),
+          right: ppx(ps.paddingRight),
+          bottom: ppx(ps.paddingBottom),
+          left: ppx(ps.paddingLeft)
+        };
       }
       const cs = getComputedStyle(document.documentElement);
       const px = (prop) => Math.max(0, Math.round(parseFloat(cs.getPropertyValue(prop)) || 0));
@@ -355,13 +382,24 @@
       const cssH = Math.max(180, Math.round((rect && rect.height > 0 ? rect.height : 0) || global.visualViewport?.height || global.innerHeight || 720));
       this.isPortrait = cssH > cssW;
 
-      const isCoarseMobile = global.matchMedia?.('(pointer: coarse)')?.matches || Math.min(cssW, cssH) <= 560;
+      const vv = global.visualViewport;
+      const vvUnzoomed = !!(vv && vv.width > 0 && vv.height > 0 && Math.abs((vv.scale || 1) - 1) < 0.02);
+      const visX = vvUnzoomed ? Math.max(0, Math.round((vv.offsetLeft || 0) - (rect?.left || 0))) : 0;
+      const visY = vvUnzoomed ? Math.max(0, Math.round((vv.offsetTop || 0) - (rect?.top || 0))) : 0;
+      const visW = vvUnzoomed ? Math.max(240, Math.min(cssW - visX, Math.round(vv.width))) : cssW;
+      const visH = vvUnzoomed ? Math.max(180, Math.min(cssH - visY, Math.round(vv.height))) : cssH;
+      this.visibleRect = { x: visX, y: visY, w: visW, h: visH };
+
+      const isCoarseMobile = global.matchMedia?.('(pointer: coarse)')?.matches || Math.min(visW, visH) <= 560;
       const dprCap = isCoarseMobile ? 1 : MAX_DPR;
       const dpr = Math.min(dprCap, Math.max(1, global.devicePixelRatio || 1));
       const safe = this._readSafeInsets();
       this.safeInsets = safe;
-      const safeW = Math.max(240, cssW - safe.left - safe.right);
-      const safeH = Math.max(180, cssH - safe.top - safe.bottom);
+      // Symmetric safe-area padding: mirror largest inset on each axis so UI stays dead-center on any OS layout
+      const symPadX = Math.min(Math.round(visW * 0.25), Math.max(safe.left, safe.right));
+      const symPadY = Math.min(Math.round(visH * 0.25), Math.max(safe.top, safe.bottom));
+      const safeW = Math.max(240, visW - symPadX * 2);
+      const safeH = Math.max(180, visH - symPadY * 2);
       const stageScale = Math.min(safeW / VIRTUAL_BASE_W, safeH / VIRTUAL_BASE_H);
       const virtualW = VIRTUAL_BASE_W;
       const virtualH = VIRTUAL_BASE_H;
@@ -427,21 +465,19 @@
       const isCoarseMobile = global.matchMedia?.('(pointer: coarse)')?.matches || Math.min(this.cssWidth || 999, this.cssHeight || 999) <= 560;
       this.viewportClass = this.isPortrait ? 'portrait-locked' : (isCoarseMobile ? 'compact-landscape' : 'desktop');
 
-      // Single Locked-Ratio Stage: uniform scale centered inside safe-area rect over full-bleed cosmic backdrop
+      // Single Locked-Ratio Stage: uniform scale dead-centered inside symmetric safe-area rect over full-bleed cosmic backdrop
       const dpr = this.dpr || 1.0;
       const rootScale = dpr * (this.stageScale || 1.0);
-      const safe = this.safeInsets || { top: 0, right: 0, bottom: 0, left: 0 };
-      const safeLeft = safe.left * dpr;
-      const safeTop = safe.top * dpr;
-      const safeW = Math.max(1, ((this.cssWidth || vw) - safe.left - safe.right) * dpr);
-      const safeH = Math.max(1, ((this.cssHeight || vh) - safe.top - safe.bottom) * dpr);
+      const vis = this.visibleRect || { x: 0, y: 0, w: this.cssWidth || vw, h: this.cssHeight || vh };
+      const centerX = (vis.x + vis.w * 0.5) * dpr;
+      const centerY = (vis.y + vis.h * 0.5) * dpr;
       this.sidebarScale = 1.0;
       this.podScale = 1.0;
       this.overlayScale = 1.0;
 
       if (engine.root) {
-        engine.root.position.x = safeLeft + (safeW - vw * rootScale) * 0.5;
-        engine.root.position.y = safeTop + (safeH - vh * rootScale) * 0.5;
+        engine.root.position.x = centerX - (vw * rootScale) * 0.5;
+        engine.root.position.y = centerY - (vh * rootScale) * 0.5;
         engine.root.scale = rootScale;
       }
       if (engine.leftSidebar) engine.leftSidebar.scale = 1.0;

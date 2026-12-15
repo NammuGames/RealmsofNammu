@@ -258,13 +258,13 @@
         global.PolyerisRenderer.deactivateSpecialHighlightMode?.();
         global.PolyerisRenderer.capInspectSlot = st.getCurrentSlot();
       }
-      this.active = true;
       this.mode = 'recruit';
       this.stage = 'grid';
       this.cursorIdx = 4; // Center slot: Knight
       this.gridFrame.visible = true;
       this.detailFrame.visible = false;
       this._buildGridStage();
+      this.active = true;
       this._mountOverlay();
       global.AudioSynth?.playClick?.();
       global.PolyerisMenuAndHUD?.syncAll?.();
@@ -283,13 +283,13 @@
         global.PolyerisRenderer.deactivateSpecialHighlightMode?.();
         global.PolyerisRenderer.capInspectSlot = st.getCurrentSlot();
       }
-      this.active = true;
       this.mode = 'promotion';
       this.stage = 'grid';
       this.cursorIdx = 4; // Center slot: Knight
       this.gridFrame.visible = true;
       this.detailFrame.visible = false;
       this._buildGridStage();
+      this.active = true;
       this._mountOverlay();
       global.AudioSynth?.playClick?.();
       global.PolyerisMenuAndHUD?.syncAll?.();
@@ -500,6 +500,9 @@
   PolyerisRecruitCanvasClass._helpers = {
     FONT_FAMILY,
     RECRUIT_SLOTS,
+    BASE_W,
+    BASE_H,
+    BASE_APEX,
     BASE_SPACING,
     BASE_TILE_RADIUS,
     computeLockedHexApex,

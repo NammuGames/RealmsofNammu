@@ -181,7 +181,8 @@
     const isRenamePopup = !!(global.GameSettingsRenamePopup?.isOpen?.());
     const isPresetEdit = !!(global.GameSettingsCanvas?.isPresetColumnOpen?.());
     const isSettingsOpen = !!(global.GameSettingsCanvas?.isOpen?.());
-    const isSpellbookOpen = deck.state?.rightSidebarActiveCol === 1;
+    const hasLogNext = !!(global.TurnLogManager?.hasPendingEntries?.() || global.TurnLogPlayer?.active);
+    const isSpellbookOpen = deck.state?.rightSidebarActiveCol === 1 && !hasLogNext;
     const isEndMatchStats = !!(global.StatCanvas?.isOpen?.() && g.gameOver);
     const isConfirmMode = isRenamePopup || isPresetEdit || isSettingsOpen || isSpellbookOpen || isEndMatchStats;
 
@@ -217,7 +218,6 @@
     }
 
     const isWeaving = !isPlaced && (g.activeMaterialMod === 'weave' || global.SpellWeave?.inWeaveMode);
-    const hasLogNext = !!(global.TurnLogManager?.hasPendingEntries?.() || global.TurnLogPlayer?.active);
     const isTurnTransitionBusy = !!global.SpellManager?.isTurnTransitionBusy?.();
     const canEndTurn = !spellCursorsActive && !isWeaving && !isTurnTransitionBusy;
     const isTurnPopupOpen = !!slot4Result?.isTurnPopupOpen;

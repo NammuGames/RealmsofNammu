@@ -245,6 +245,7 @@
     this.joinRejectedReason = '';
     this.pendingMatchStartSnap = null;
     this._awaitingEnterMatch = false;
+    this.cancelAutoEnterOnConnect?.();
     this._openingRoomCode = '';
     this.seatOwners = [];
     this.roomSeats = [];

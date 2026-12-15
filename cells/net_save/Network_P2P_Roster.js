@@ -155,6 +155,7 @@
     this.roomLocked = true;
     this._awaitingEnterMatch = false;
     this.pendingMatchStartSnap = null;
+    this.cancelAutoEnterOnConnect?.();
     const gid = this.normalizeGameId ? this.normalizeGameId(msg.gameId || this.roomGameId || 'sigilverse') : (msg.gameId || this.roomGameId || 'sigilverse');
     this.roomGameId = gid;
     if (msg.hostPeerId) this.hostPeerId = msg.hostPeerId;
@@ -332,6 +333,7 @@
   proto._handleJoinRejected = async function(msg = {}) {
     const reason = msg.reason || 'Room is locked';
     this.joinRejectedReason = reason;
+    this.cancelAutoEnterOnConnect?.();
     const done = this._pendingJoinResolve;
     this._pendingJoinResolve = null;
     this.stopSearch();
@@ -465,8 +467,69 @@
     }, 3000);
   };
 
+  /** Cancels any pending Guest auto-enter-on-connect transition. */
+  proto.cancelAutoEnterOnConnect = function() {
+    this._autoEnterOnConnect = false;
+    this._autoEnterSave = null;
+    if (this._autoEnterTimer) {
+      clearTimeout(this._autoEnterTimer);
+      this._autoEnterTimer = null;
+    }
+  };
+
+  /** Automatically enters a Guest match once Host connection & live match state are ready. */
+  proto._tryAutoEnterGuestMatch = function(opts = {}) {
+    if (!this._autoEnterOnConnect || this.role !== 'guest') return false;
+    const gid = this.roomGameId || this.getActiveGameId();
+    const ad = this.getActiveGameAdapter(gid);
+    if (ad?.isMatchStarted?.() && !global.RoomStatCanvas?.isOpen?.()) {
+      this.cancelAutoEnterOnConnect();
+      return false;
+    }
+    const waitingInUI = !!(global.RoomStatCanvas?.isOpen?.() || ad?.menu?.()?.isOpen?.());
+    if (!waitingInUI) return false;
+
+    if (this.pendingMatchStartSnap) {
+      this.cancelAutoEnterOnConnect();
+      this.enterLoadedMatch?.();
+      return true;
+    }
+    if (!this.isHostOnline?.() || !this.matchStarted) return false;
+
+    if (!opts.fromFallback) {
+      if (!this._autoEnterTimer) {
+        this._autoEnterTimer = setTimeout(() => {
+          this._autoEnterTimer = null;
+          this._tryAutoEnterGuestMatch({ fromFallback: true });
+        }, 450);
+      }
+      return false;
+    }
+
+    const save = this._autoEnterSave || global.RoomStatCanvas?.savedMatch || null;
+    if (!save || save.isLobbyPlaceholder) return false;
+    this.cancelAutoEnterOnConnect();
+    this._awaitingEnterMatch = false;
+    if (global.RoomStatCanvas?.isOpen?.()) {
+      global.RoomStatCanvas.close({ returnToMenu: false, immediate: true, silent: true });
+    }
+    if (gid === 'nyx_nox_nott') {
+      global.NyxMenuAndHUD?._resumeSavedMatch?.(save);
+    } else if (gid === 'polyeris') {
+      global.PolyerisMenuAndHUD?._resumeSavedMatch?.(save);
+    } else if (global.GameSettingsCanvas) {
+      global.GameSettingsCanvas.clearArmedDraft?.();
+      global.GameSettingsCanvas.isMatchActive = true;
+      if (global.GameSettingsCanvas.isOpen?.()) global.GameSettingsCanvas.close?.();
+      global.MemoryCardManager?.restorePuzzleState?.(save);
+      this.requestLogCatchUp?.();
+    }
+    return true;
+  };
+
   /** Called by RoomStatCanvas when clicking active "Enter Match" on a saved Host/Guest resume. */
   proto.enterLoadedMatch = async function() {
+    this.cancelAutoEnterOnConnect?.();
     this._awaitingEnterMatch = false;
     const ad = this.getActiveGameAdapter();
     const menu = ad.menu?.();
@@ -593,6 +656,13 @@
       global.GameState?.showToast?.('⚠️ Online P2P room unavailable for this Guest save.');
       return Promise.resolve(false);
     }
+    if (opts.autoEnterOnConnect) {
+      this.cancelAutoEnterOnConnect?.();
+      this._autoEnterOnConnect = true;
+      this._autoEnterSave = save;
+    } else {
+      this.cancelAutoEnterOnConnect?.();
+    }
     const alreadyInRoom = (this.role === 'guest' && this.roomCode === code && (this.isConnected?.() || this.searchingCode === code || this.transport?.connected));
     if (!alreadyInRoom) {
       this.roomGameId = gid;
@@ -614,7 +684,10 @@
       this.joinRoom(code, { gameId: gid, keepSearching: true, localPlayerCount: localCount }).catch(() => {});
     }
     if (openCanvas && global.RoomStatCanvas?.open) {
-      global.RoomStatCanvas.open({ origin, mode: 'saved_reentry', savedMatch: save });
+      global.RoomStatCanvas.open({ origin, mode: 'saved_reentry', savedMatch: save, returnToRoot: !!opts.autoEnterOnConnect });
+    }
+    if (alreadyInRoom && this._autoEnterOnConnect && (this.pendingMatchStartSnap || this.isHostOnline?.())) {
+      this._tryAutoEnterGuestMatch?.();
     }
     return Promise.resolve(true);
   };

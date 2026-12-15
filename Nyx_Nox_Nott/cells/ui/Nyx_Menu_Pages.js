@@ -30,7 +30,6 @@
     const isStartedSave = !!armedSave;
     const isGuestWaiting = !isStartedSave && !!(net?.role === 'guest' && net?.isConnected?.());
     const ro = !!(isStartedSave || isGuestWaiting);
-    const guestCanEnter = !(isStartedSave && armedSave?.matchType === 'Guest' && (!net || net.role !== 'guest' || !net.isHostOnline?.()));
     const hasDupes = !isStartedSave && !!nyx.hasDuplicateActiveColors?.();
     const armedCard = armedSave || (this._armedMatchId ? mc?.getSaveById?.(this._armedMatchId, 'nyx_nox_nott') : null);
     const pendingName = String(nyx.config?.pendingMatchName || (net?.isConnected?.() ? net.matchName : '') || '').trim();
@@ -45,7 +44,7 @@
             type: 'base', id: 'begin-match',
             title: (isStartedSave || (nyx.matchStarted && !nyx.gameOver)) ? 'Enter Match' : 'Begin Match',
             color: hasDupes ? '#ff9214' : '#10f000',
-            ghost: hasDupes || (isStartedSave && !guestCanEnter),
+            ghost: hasDupes,
             onClick: () => {
               if (hasDupes) { global.AudioSynth?.playCancel?.(); return; }
               if (nyx.matchStarted && !nyx.gameOver) self.closeSetupMenu();
@@ -436,11 +435,8 @@
     const self = this;
     const nyx = global.NyxState || {};
     const net = global.NetworkP2PManager;
-    const active = nyx.getActivePlayer?.();
     const isHost = net?.role === 'host';
     const isGuest = net?.role === 'guest';
-    const target = nyx.effectiveCaptureTarget || nyx.getEffectiveCaptureTarget?.() || 5;
-    const infoTitle = `${isHost ? 'Host • ' : ''}P${active?.id || 1} • Turn ${nyx.turnNumber || 1} • Cap ${active?.captures || 0}/${target}`;
 
     let hostItem;
     if (isHost) {
@@ -498,13 +494,12 @@
     const canResign = !!(nyx.matchStarted && !nyx.gameOver && this.getResignablePlayerIndex() >= 0);
 
     this.renderColumn('Game Paused', [
-      { type: 'base', id: 'pause-info', title: infoTitle, color: '#38bdf8', isReadOnly: true },
-      { type: 'base', id: 'pause-resume', title: '▶ Resume Game', color: '#00ff88', isDoubleBorder: true, onClick: () => self.closeSetupMenu() },
       hostItem,
       {
         type: 'base', id: 'pause-volume', title: 'Volume', color: '#10f000',
         onClick: () => self.pushColumn('Volume', () => self.renderVolumeColumn())
       },
+      { type: 'base', id: 'pause-resume', title: '▶ Resume Match', color: '#00ff88', isDoubleBorder: true, onClick: () => self.closeSetupMenu() },
       {
         type: 'base', id: 'pause-leave', title: 'Leave Match', color: '#ff9214',
         onClick: () => {
@@ -587,13 +582,15 @@
     if (!player || player.eliminated) return;
 
     const net = global.NetworkP2PManager;
-    if (!opts.fromRemote && net?.isConnected?.()) {
-      net._emit?.('PLAYER_FORFEIT', { gameId: 'nyx_nox_nott', seatIndex: idx });
+    const isOnlineLocal = !opts.fromRemote && !!net?.isConnected?.();
+    const wasActive = (idx === nyx.activePlayerIndex);
+
+    if (isOnlineLocal && wasActive) {
+      global.NetTurnLog?.beginTurnCapture?.('nyx_nox_nott');
     }
 
     // Eliminate player while leaving their placed crystals untouched on the board (no tombstones)
     player.eliminated = true;
-    const wasActive = (idx === nyx.activePlayerIndex);
     if (wasActive) {
       global.NyxRenderer?.cancelStagedPlacement?.();
       global.NyxNPC?.cancelScheduledTurn?.();
@@ -606,6 +603,15 @@
         ? { playerId: alive[0].id, reason: 'resign', lineKeys: [], lines: [], capturedKeys: [] }
         : { playerId: null, reason: 'draw', lineKeys: [], lines: [], capturedKeys: [] };
       this.saveActiveNyxMatch?.();
+      if (isOnlineLocal) {
+        if (wasActive) {
+          global.NetTurnLog?.finalizeTurnCapture?.('nyx_nox_nott', nyx.activePlayerIndex, nyx.turnNumber);
+          net.onTurnAdvancementComplete?.();
+        } else {
+          net._emit?.('PLAYER_FORFEIT', { gameId: 'nyx_nox_nott', seatIndex: idx });
+          net.syncFullState?.('TURN_END');
+        }
+      }
       if (!opts.fromRemote && this.active && this.mode === 'pause') this.closeSetupMenu();
       global.AudioSynth?.playGameOver?.();
       this.syncAll?.();
@@ -615,8 +621,16 @@
 
     if (wasActive) {
       nyx.advanceTurn();
+      if (isOnlineLocal) {
+        global.NetTurnLog?.finalizeTurnCapture?.('nyx_nox_nott', nyx.activePlayerIndex, nyx.turnNumber);
+        net.onTurnAdvancementComplete?.();
+      }
     } else {
       this.saveActiveNyxMatch?.();
+      if (isOnlineLocal) {
+        net._emit?.('PLAYER_FORFEIT', { gameId: 'nyx_nox_nott', seatIndex: idx });
+        net.syncFullState?.('TURN');
+      }
     }
     if (!opts.fromRemote && this.active && this.mode === 'pause') this.closeSetupMenu();
     global.AudioSynth?.playCancel?.();

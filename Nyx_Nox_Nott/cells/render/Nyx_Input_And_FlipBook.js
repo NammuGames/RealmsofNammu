@@ -149,15 +149,14 @@
   Proto.stepFlipBookBackward = function() {
     const nyx = global.NyxState, fx = global.NyxBoardFX, em = global.NyxEndMatch;
     if (!nyx || !nyx.matchStarted || fx?.matchStartAnim || fx?.matchEndAnim || em?.isEndingMatch) return false;
-    if (global.NyxTurnFX?.isBusy?.() || global.NetTurnLog?.hasPendingEntries?.() || global.NetTurnLog?.active) return false;
+    if (global.NyxTurnFX?.isBusy?.() || global.NetTurnLog?.active) return false;
     if (!nyx.hasFlipBookHistory?.()) return false;
 
     if (this.flipBookIdx === null) {
-      const active = nyx.getActivePlayer?.();
-      const canEnter = !!nyx.gameOver || (this._canLocalActOnBoard() && !this.stagedPlacement && active?.type === 'human');
-      if (!canEnter) return false;
+      if (this.stagedPlacement || global.NyxMenuAndHUD?.active || global.RoomStatCanvas?.isOpen?.() || em?.isPopupOpen?.()) return false;
       const lastIdx = nyx.flipBook.entries.length - 1;
       if (lastIdx < 0) return false;
+      global.NyxNPC?.cancelScheduledTurn?.();
       this._liveFlipSnap = nyx.exportMatchSnapshot({ includeFlipBook: false });
       this._liveCapCycleIdx = global.NyxMenuAndHUD?._capCycleIdx || 0;
       this.visualAidMode = null;
@@ -229,6 +228,7 @@
     }
     if (!silent) global.AudioSynth?.playClick?.();
     global.NyxMenuAndHUD?.syncAll?.();
+    if (nyx?.matchStarted && !nyx.gameOver) global.NyxNPC?.scheduleTurnIfNeeded?.(nyx);
     return true;
   };
 

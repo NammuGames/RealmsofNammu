@@ -44,7 +44,7 @@
       const st = global.PolyerisState;
       const rules = global.PolyerisRules;
       if (!st || !rules || !st.gameStarted || st.gameOver) return false;
-      if (global.PolyerisMenuAndHUD?.isOpen?.() || global.PolyerisRenderer?.isRotating?.()) return false;
+      if (global.PolyerisMenuAndHUD?.isOpen?.() || global.PolyerisRenderer?.isRotating?.() || global.PolyerisRenderer?.isInFlipBook?.()) return false;
 
       const cur = st.getCurrentPlayer();
       if (!cur || cur.eliminated || !cur.isNpc) return false;
@@ -125,7 +125,7 @@
       const ren = global.PolyerisRenderer;
       const fx = global.PolyerisTurnFX;
       if (!st || !rules || st.gameOver || this._busy) return;
-      if (global.PolyerisMenuAndHUD?.isOpen?.() || fx?.isBusy?.() || ren?.isRotating?.()) return;
+      if (global.PolyerisMenuAndHUD?.isOpen?.() || fx?.isBusy?.() || ren?.isRotating?.() || ren?.isInFlipBook?.()) return;
 
       const cur = st.getCurrentPlayer();
       if (!cur || cur.eliminated || !cur.isNpc) return;

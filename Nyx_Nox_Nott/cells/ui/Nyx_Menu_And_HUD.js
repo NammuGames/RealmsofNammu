@@ -120,12 +120,11 @@
       if (global.NyxPlayerList?.isOpen?.()) { global.NyxPlayerList.close?.(); return; }
       if (global.NyxEndMatch?.isEndingMatch) return;
       if (!this.active) {
+        const ren = global.NyxRenderer;
+        if (ren?.isInFlipBook?.()) { ren.stepFlipBookForward(); return; }
         if (global.NetTurnLog?.hasPendingEntries?.() || global.NetTurnLog?.active) {
+          if (ren) { ren.visualAidMode = null; ren._offTurnCursorActive = false; }
           global.NetTurnLog.advanceOrSkip();
-          return;
-        }
-        if (global.NyxRenderer?.isInFlipBook?.()) {
-          global.NyxRenderer.stepFlipBookForward();
           return;
         }
         if (global.NyxState?.gameOver && !global.NyxTurnFX?.isBusy?.()) {
@@ -281,8 +280,7 @@
           }),
           mk('nyx-r-end', 'ENT', true, () => {
             const log = global.NetTurnLog;
-            if (log?.hasPendingEntries?.() || log?.active) return { tuneKey: 'end', text: 'Next', borderColor: '#ff9214', isDouble: true };
-            if (global.NyxRenderer?.isInFlipBook?.()) return { tuneKey: 'end', text: 'Next', borderColor: '#ff9214', isDouble: true };
+            if (global.NyxRenderer?.isInFlipBook?.() || log?.hasPendingEntries?.() || log?.active) return { tuneKey: 'end', text: 'Next', borderColor: '#ff9214', isDouble: true };
             if (global.NyxState?.gameOver && !global.NyxTurnFX?.isBusy?.()) return { tuneKey: 'end', lines: ['End', 'Match'], isDouble: true };
             const ready = !!global.NyxRenderer?.stagedPlacement;
             return { tuneKey: 'end', lines: ['End', 'Turn'], isDouble: ready };
@@ -298,7 +296,7 @@
     }
 
     renderRootColumn() { this.renderColumn('Game Menu', [{ type: 'base', id: 'begin-match', title: 'Begin Match', color: '#10f000', onClick: () => this.startNewMatch() }]); }
-    buildPauseScene() { this.renderColumn('Game Paused', [{ type: 'base', id: 'pause-resume', title: '▶ Resume Game', color: '#00ff88', isDoubleBorder: true, onClick: () => this.closeSetupMenu() }, { type: 'base', id: 'pause-leave', title: 'Leave Match', color: '#ff9214', onClick: () => { global.NyxState?.clearToMenu?.(); this.openSetupMenu(); } }]); }
+    buildPauseScene() { this.renderColumn('Game Paused', [{ type: 'base', id: 'pause-resume', title: '▶ Resume Match', color: '#00ff88', isDoubleBorder: true, onClick: () => this.closeSetupMenu() }, { type: 'base', id: 'pause-leave', title: 'Leave Match', color: '#ff9214', onClick: () => { global.NyxState?.clearToMenu?.(); this.openSetupMenu(); } }]); }
     startNewMatch() { if (typeof this.launchMatch === 'function') return this.launchMatch(); global.NyxNPC?.cancelScheduledTurn?.(); global.NyxState?.initMatch?.(); this.closeSetupMenu(); global.NyxRenderer?.startMatch?.(global.NyxState?.boardRadius || 6); this.syncAll(); }
 
     handleUndo() {
@@ -369,7 +367,8 @@
       } else if (wantMode === 'match') {
         const ren = global.NyxRenderer, rules = global.NyxRules, fx = global.NyxBoardFX, em = global.NyxEndMatch;
         const net = global.NetworkP2PManager, log = global.NetTurnLog;
-        const hasLogNext = !!(log?.hasPendingEntries?.() || log?.active);
+        const logActive = !!log?.active;
+        const hasLogNext = !!(log?.hasPendingEntries?.() || logActive);
         const fxBusy = !!global.NyxTurnFX?.isBusy?.();
         const isPopupOpen = !!em?.isPopupOpen?.();
         const isEnding = !!(em?.isEndingMatch || fx?.matchEndAnim);
@@ -377,7 +376,6 @@
         const active = nyx?.getActivePlayer?.();
         const hasStaged = !!ren?.stagedPlacement;
         const inFlipBook = !!ren?.isInFlipBook?.();
-        if (inFlipBook && hasLogNext) { ren.exitFlipBook(true); return; }
         const isHuman = !inFlipBook && !hasLogNext && !fxBusy && !isEnding && !isPopupOpen && !isSpec && !!(nyx?.matchStarted && !nyx?.gameOver && active?.type === 'human' && !fx?.matchStartAnim);
         const canMove = isHuman && !hasStaged;
         const cur = ren?.placementCursor || { q: 0, r: 0 };
@@ -387,10 +385,10 @@
 
         const canInspectOffTurn = !inFlipBook && !!ren?.canInspectOffTurn?.();
         const canMoveCursor = canMove || canInspectOffTurn;
-        const canEnterFlipBook = !hasLogNext && !fxBusy && !isEnding && !isPopupOpen && !hasStaged && !fx?.matchStartAnim && !!nyx?.matchStarted && !!nyx?.hasFlipBookHistory?.() && (isHuman || !!nyx?.gameOver);
+        const canEnterFlipBook = !logActive && !fxBusy && !isEnding && !isPopupOpen && !hasStaged && !fx?.matchStartAnim && !!nyx?.matchStarted && !!nyx?.hasFlipBookHistory?.();
         if (this.leftButtons[0]) {
           if (isPopupOpen) this.leftButtons[0].ghost = false;
-          else if (hasLogNext || fxBusy || isEnding) this.leftButtons[0].ghost = true;
+          else if (logActive || fxBusy || isEnding) this.leftButtons[0].ghost = true;
           else if (inFlipBook) this.leftButtons[0].ghost = !ren.canStepFlipBookBackward?.();
           else if (hasStaged) this.leftButtons[0].ghost = false;
           else this.leftButtons[0].ghost = !canEnterFlipBook;

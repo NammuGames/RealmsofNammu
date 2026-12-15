@@ -464,7 +464,7 @@
 
     scheduleTurnIfNeeded(state, onMoveApplied) {
       this.cancelScheduledTurn();
-      if (!state || !state.matchStarted || state.gameOver) return false;
+      if (!state || !state.matchStarted || state.gameOver || global.NyxRenderer?.isInFlipBook?.()) return false;
       const net = global.NetworkP2PManager;
       if (net?.isConnected?.() && net.role !== 'host') return false;
       const actor = state.getActivePlayer();
@@ -473,7 +473,7 @@
       const expectedTurn = state.turnNumber, expectedPlayerId = actor.id;
       this._timerId = setTimeout(() => {
         this._timerId = null;
-        if (!state.matchStarted || state.gameOver || global.NyxTurnFX?.isBusy?.()) return;
+        if (!state.matchStarted || state.gameOver || global.NyxTurnFX?.isBusy?.() || global.NyxRenderer?.isInFlipBook?.()) return;
         const cur = state.getActivePlayer();
         if (!cur || cur.id !== expectedPlayerId || state.turnNumber !== expectedTurn) return;
         const chosen = this.chooseMove(state, cur);

@@ -248,7 +248,7 @@
       const nyx = global.NyxState, fx = global.NyxBoardFX, em = global.NyxEndMatch;
       if (!nyx || nyx.visualAids === false || !nyx.matchStarted || nyx.gameOver) return false;
       if (fx?.matchStartAnim || fx?.matchEndAnim || em?.isEndingMatch || em?.isPopupOpen?.()) return false;
-      if (global.NetTurnLog?.hasPendingEntries?.() || global.NetTurnLog?.active) return false;
+      if (global.NetTurnLog?.active) return false;
       return !this.isLocalHumanTurn();
     }
 

@@ -276,12 +276,12 @@
           }),
 
           mk('pr-end', 'ENT', true, () => {
+            if (global.PolyerisRenderer?.isInFlipBook?.()) {
+              return { text: 'Next', yOff: 3, color: '#fff700', borderColor: '#ff9214', isDouble: true };
+            }
             const tl = global.NetTurnLog;
             if (tl && tl.gameId === 'polyeris' && (tl.hasPendingEntries() || tl.active)) {
               return { text: tl.active ? 'Skip / Next' : 'Next', yOff: 3, color: '#fff700', borderColor: '#ff9214', isDouble: true };
-            }
-            if (global.PolyerisRenderer?.isInFlipBook?.()) {
-              return { text: 'Next', yOff: 3, color: '#fff700', borderColor: '#ff9214', isDouble: true };
             }
             if (global.PolyerisState?.gameOver && !global.PolyerisTurnFX?.isBusy?.() && !global.PolyerisRenderer?.isRotating?.()) {
               return { lines: ['End', 'Match'], yOff: 3, borderColor: '#ff9214', isDouble: true };
@@ -379,7 +379,8 @@
       } else if (wantMode === 'match' && st) {
         const ren = global.PolyerisRenderer;
         const busy = !!(global.PolyerisTurnFX?.isBusy?.() || ren?.isRotating?.());
-        const hasLogNext = !!(tl && tl.gameId === 'polyeris' && (tl.hasPendingEntries() || tl.active));
+        const logActive = !!(tl && tl.gameId === 'polyeris' && tl.active);
+        const hasLogNext = !!(tl && tl.gameId === 'polyeris' && (tl.hasPendingEntries() || logActive));
         const isSpec = !!(net?.isConnected?.() && !net.isLocalPlayersTurn?.());
         const curP = st.getCurrentPlayer();
         const isNpcTurn = !!(curP && curP.isNpc);
@@ -411,15 +412,15 @@
           ren?.stagedMove || ren?.stagedRecruit || ren?.selectedKey ||
           st.pendingRecruit || st.pendingPromotion || st.pendingEmergencyRescue
         );
-        const canEnterFlipBook = !!(canAct && !promoOpen && !recruitOpen && !hasCancel && st.hasFlipBookHistory?.());
         const em = global.PolyerisEndMatch;
         const isPopupOpen = !!em?.isPopupOpen?.();
         const isEnding = !!(em?.isEndingMatch || ren?.matchEndAnim);
+        const canEnterFlipBook = !!(st.gameStarted && !busy && !isEnding && !isPopupOpen && !logActive && !promoOpen && !recruitOpen && !hasCancel && st.hasFlipBookHistory?.());
         const canEndMatch = !hasLogNext && !busy && !isEnding && !inFlipBook && !!(st.gameStarted && st.gameOver && !ren?.matchStartAnim);
 
         if (this.leftButtons[0]) {
           if (isPopupOpen) this.leftButtons[0].ghost = false;
-          else if (hasLogNext || busy || isEnding) this.leftButtons[0].ghost = true;
+          else if (logActive || busy || isEnding) this.leftButtons[0].ghost = true;
           else if (inFlipBook) this.leftButtons[0].ghost = !ren.canStepFlipBookBackward?.();
           else if (hasCancel) this.leftButtons[0].ghost = false;
           else this.leftButtons[0].ghost = !canEnterFlipBook;

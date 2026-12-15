@@ -438,7 +438,14 @@
     const armed = this._armedMatchId ? mc?.getSaveById?.(this._armedMatchId, 'polyeris') : null;
     if (armed && armed.matchType !== 'Draft' && !armed.isLobbyPlaceholder && armed.snapshot) {
       if (armed.matchType === 'Guest') {
-        if (!net || net.role !== 'guest' || !net.isHostOnline?.()) { global.AudioSynth?.playCancel?.(); return; }
+        if (!net || net.role !== 'guest' || !net.isHostOnline?.()) {
+          if (net?.openSavedOnlineRoom && armed.roomCode) {
+            net.openSavedOnlineRoom(armed, { gameId: 'polyeris', openCanvas: true, autoEnterOnConnect: true, origin: 'polyeris-pod-begin-match' });
+            return;
+          }
+          global.AudioSynth?.playCancel?.();
+          return;
+        }
         if (net.pendingMatchStartSnap) { net.enterLoadedMatch?.(); return; }
       }
       this._resumeSavedMatch(armed);
@@ -447,6 +454,10 @@
     if (armed && armed.isLobbyPlaceholder) {
       if (armed.matchType === 'Guest') {
         if (net?.pendingMatchStartSnap) { net.enterLoadedMatch?.(); return; }
+        if (net?.openSavedOnlineRoom && armed.roomCode) {
+          net.openSavedOnlineRoom(armed, { gameId: 'polyeris', openCanvas: true, autoEnterOnConnect: true, origin: 'polyeris-pod-begin-match' });
+          return;
+        }
         global.AudioSynth?.playCancel?.();
         global.GameState?.showToast?.('⏳ Waiting for Host to start the match...');
         return;

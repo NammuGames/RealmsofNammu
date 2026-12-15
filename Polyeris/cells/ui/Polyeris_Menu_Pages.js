@@ -44,7 +44,7 @@
                 type: 'base', id: 'begin-match',
                 title: (isStartedSave || (st.gameStarted && !st.gameOver)) ? 'Enter Match' : 'Begin Match',
                 color: hasDupes ? '#ff9214' : '#10f000',
-                ghost: hasDupes || (isStartedSave && armedSave?.matchType === 'Guest' && !guestCanEnter),
+                ghost: hasDupes,
                 onClick: () => {
                   if (hasDupes) { global.AudioSynth?.playCancel?.(); return; }
                   if (st.gameStarted && !st.gameOver) self.closeSetupMenu();
@@ -361,10 +361,8 @@
     const self = this;
     const st = global.PolyerisState || {};
     const net = global.NetworkP2PManager;
-    const active = st.getCurrentPlayer?.();
     const isHost = net?.role === 'host';
     const isGuest = net?.role === 'guest';
-    const infoTitle = `${isHost ? 'Host • ' : ''}${active?.name || 'P1'} • Turn ${st.turnNumber || 1} • Pts ${active?.points || 0}`;
 
     let hostItem;
     if (isHost) {
@@ -440,14 +438,12 @@
     const canResign = !!(st.gameStarted && !st.gameOver && this.getResignableSlot() >= 0);
 
     this.renderColumn('Game Paused', [
-      { type: 'base', id: 'pause-info', title: infoTitle, color: '#38bdf8', isReadOnly: true },
-      { type: 'base', id: 'pause-resume', title: '▶ Resume Game', color: '#00ff88', isDoubleBorder: true, onClick: () => self.closeSetupMenu() },
       hostItem,
-      drawItem,
       {
         type: 'base', id: 'pause-volume', title: 'Volume', color: '#10f000',
         onClick: () => self.pushColumn('Volume', () => self.renderVolumeColumn())
       },
+      { type: 'base', id: 'pause-resume', title: '▶ Resume Match', color: '#00ff88', isDoubleBorder: true, onClick: () => self.closeSetupMenu() },
       {
         type: 'base', id: 'pause-leave', title: 'Leave Match', color: '#ff9214',
         onClick: () => {
@@ -477,6 +473,7 @@
           }
         }
       },
+      drawItem,
       {
         type: 'base', id: 'pause-resign', title: 'Resign', color: '#ff3333',
         ghost: !canResign, isReadOnly: !canResign,
@@ -539,11 +536,9 @@
     if (!player || player.eliminated) return;
 
     const net = global.NetworkP2PManager;
-    if (!opts.fromRemote && net?.isConnected?.()) {
-      net._emit?.('PLAYER_FORFEIT', { gameId: 'polyeris', seatIndex: slotIdx });
-    }
-
+    const isOnlineLocal = !opts.fromRemote && !!net?.isConnected?.();
     const isCurrent = (st.getCurrentSlot?.() === slotIdx);
+
     global.PolyerisNPC?.cancel?.();
     this._closeModalPopup?.();
     if (isCurrent) {
@@ -553,8 +548,18 @@
       st.pendingPromotion = null;
       st.pendingEmergencyRescue = null;
       st.pendingStep = null;
-      rules._beginTurnFlipCapture?.(st);
-      rules._eliminateAndAdvance(slotIdx, st);
+      if (isOnlineLocal) {
+        global.NetTurnLog?.beginTurnCapture?.('polyeris');
+        st._turnLogCaptured = true;
+      }
+      const prevReplay = !!st._replayingRemoteTurn;
+      if (opts.fromRemote) st._replayingRemoteTurn = true;
+      try {
+        rules._beginTurnFlipCapture?.(st);
+        rules._eliminateAndAdvance(slotIdx, st);
+      } finally {
+        if (opts.fromRemote) st._replayingRemoteTurn = prevReplay;
+      }
     } else {
       st.eliminationCount = (st.eliminationCount || 0) + 1;
       player.eliminationOrder = st.eliminationCount;
@@ -584,6 +589,10 @@
         st.endReason = 'last_standing';
       }
       this.saveActivePolyerisMatch?.();
+      if (isOnlineLocal) {
+        net._emit?.('PLAYER_FORFEIT', { gameId: 'polyeris', seatIndex: slotIdx });
+        net.syncFullState?.(st.gameOver ? 'TURN_END' : 'TURN');
+      }
     }
 
     if (!opts.fromRemote && this.active && this.mode === 'pause') this.closeSetupMenu();

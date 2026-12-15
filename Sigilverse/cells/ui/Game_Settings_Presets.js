@@ -77,7 +77,6 @@
     const isStartedSave = !!(armedSave && armedSave.matchType !== 'Draft');
     const mc = global.MemoryCardManager, net = global.NetworkP2PManager;
     const isGuestWaiting = !isStartedSave && !!(net?.role === 'guest' && net?.isConnected?.());
-    const guestCanEnter = !(isStartedSave && armedSave?.matchType === 'Guest' && (!net || net.role !== 'guest' || !net.isHostOnline?.()));
 
     const levelTitle = isStartedSave
       ? (armedSave.presetName || armedSave.matchConfig?.presetName || curPreset.name)
@@ -90,7 +89,7 @@
     this.renderColumn('Sigilverse', false, [
       isGuestWaiting
         ? { type: 'base', id: 'begin-match-waiting', title: 'Waiting for Host', color: '#10f000', isReadOnly: true }
-        : { type: 'base', id: 'begin-match', title: isStartedSave ? 'Enter Match' : 'Begin Match', color: '#10f000', ghost: isStartedSave && !guestCanEnter, onClick: () => self.launchMatch() },
+        : { type: 'base', id: 'begin-match', title: isStartedSave ? 'Enter Match' : 'Begin Match', color: '#10f000', onClick: () => self.launchMatch() },
       {
         type: 'preset_name', id: 'menu-presets', title: levelTitle, categoryIndexText: 'Level',
         color: (isStartedSave || isGuestWaiting) ? '#953ffd' : '#10f000',

@@ -281,6 +281,10 @@
     if (armedSave && armedSave.matchType !== 'Draft' && !armedSave.isLobbyPlaceholder && armedSave.matchStarted !== false) {
       if (armedSave.matchType === 'Guest') {
         if (!net || net.role !== 'guest' || !net.isHostOnline?.()) {
+          if (net?.openSavedOnlineRoom && armedSave.roomCode) {
+            net.openSavedOnlineRoom(armedSave, { gameId: 'sigilverse', openCanvas: true, autoEnterOnConnect: true, origin: 'pod-base-begin-match' });
+            return;
+          }
           global.AudioSynth?.playCancel?.();
           global.GameState?.showToast?.('⏳ Waiting for Host to come online...');
           return;
@@ -324,6 +328,10 @@
           this.clearArmedDraft();
           this.isMatchActive = true;
           net.enterLoadedMatch?.();
+          return;
+        }
+        if (net?.openSavedOnlineRoom && armedSave.roomCode) {
+          net.openSavedOnlineRoom(armedSave, { gameId: 'sigilverse', openCanvas: true, autoEnterOnConnect: true, origin: 'pod-base-begin-match' });
           return;
         }
         global.AudioSynth?.playCancel?.();

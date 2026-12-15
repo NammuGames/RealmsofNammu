@@ -440,6 +440,25 @@
         global.GameSettingsCanvas.popColumn();
         return;
       }
+      if (global.SigilverseFlipBook?.isOpen?.()) {
+        global.SigilverseFlipBook.stepForward();
+        return;
+      }
+      if (global.TurnLogManager?.hasPendingEntries?.() || global.TurnLogPlayer?.active) {
+        if (this.state.rightSidebarActiveCol === 1 && typeof this.closeSpellbookColumn === 'function') {
+          this.closeSpellbookColumn();
+        } else if (this.state.rightSidebarActiveCol === 2) {
+          if (global.UICardsDeck) global.UICardsDeck.spectatorSeekPeek = false;
+          if (typeof this.closeMaterialsColumn === 'function') this.closeMaterialsColumn();
+        } else if (this.state.rightSidebarActiveCol === 3 && typeof this.closeComponentsColumn === 'function') {
+          this.closeComponentsColumn();
+        }
+        global.AudioSynth?.playClick?.();
+        global.TurnLogPlayer?.advanceOrSkip?.();
+        global.UIDeckSync?.syncMaterialsTrayWithGameState?.();
+        global.BoardRenderer?.render?.();
+        return;
+      }
       if (this.state.rightSidebarActiveCol === 1) {
         if (typeof this.closeSpellbookColumn === 'function') this.closeSpellbookColumn();
         return;
@@ -447,17 +466,6 @@
       if (this.state.rightSidebarActiveCol === 2 && global.UICardsDeck?.spectatorSeekPeek) {
         global.UICardsDeck.spectatorSeekPeek = false;
         if (typeof this.closeMaterialsColumn === 'function') this.closeMaterialsColumn();
-        return;
-      }
-      if (global.TurnLogManager?.hasPendingEntries?.() || global.TurnLogPlayer?.active) {
-        global.AudioSynth?.playClick?.();
-        global.TurnLogPlayer?.advanceOrSkip?.();
-        global.UIDeckSync?.syncMaterialsTrayWithGameState?.();
-        global.BoardRenderer?.render?.();
-        return;
-      }
-      if (global.SigilverseFlipBook?.isOpen?.()) {
-        global.SigilverseFlipBook.stepForward();
         return;
       }
       const g = global.GameState;

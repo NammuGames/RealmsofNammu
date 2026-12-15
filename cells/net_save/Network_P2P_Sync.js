@@ -132,6 +132,7 @@
       }
       this._updateDrawerUI();
       this._notifyLobbyUpdate();
+      if (this.role === 'guest' && this._autoEnterOnConnect) this._tryAutoEnterGuestMatch?.();
       return;
     }
 
@@ -179,8 +180,12 @@
         if (gid === 'nyx_nox_nott') global.NyxMenuAndHUD?.resignPlayerByIndex?.(msg.seatIndex, { fromRemote: true });
         else if (gid === 'polyeris') global.PolyerisMenuAndHUD?.resignPlayerBySlot?.(msg.seatIndex, { fromRemote: true });
         else global.GameSettingsCanvas?.forfeitPlayerByIndex?.(msg.seatIndex, { fromRemote: true });
+      } finally {
+        this._applyingRemote = false;
       }
-      finally { this._applyingRemote = false; }
+      if (this.role === 'host' && fromPeerId && fromPeerId !== this.myPeerId) {
+        this._broadcast(msg);
+      }
       return;
     }
 
@@ -466,17 +471,13 @@
     if (this.role === 'guest' && this._awaitingEnterMatch && (reason === 'JOIN' || reason === 'MATCH_RESUME')) {
       this.pendingMatchStartSnap = { snap, logEntry, reason, hostMaxSeq, seatOwners, snapSeq, extraMeta };
       this._notifyLobbyUpdate?.();
+      if (this._autoEnterOnConnect) this._tryAutoEnterGuestMatch?.();
       return;
     }
     if (global.HubGameLoader?.activeGameId !== targetGid) {
       await global.HubGameLoader?.launchGame?.(targetGid);
     }
     const ad = this.getActiveGameAdapter(targetGid);
-    if (targetGid === 'sigilverse' && global.SigilverseFlipBook?.isOpen?.()) {
-      global.SigilverseFlipBook.exit(true);
-    } else if (targetGid === 'nyx_nox_nott' && global.NyxRenderer?.isInFlipBook?.()) {
-      global.NyxRenderer.exitFlipBook(true);
-    }
     const lm = ad.getTurnLog?.();
     const lp = (lm === global.TurnLogManager) ? global.TurnLogPlayer : lm;
     const savedLocal = snap?.roomCode ? global.MemoryCardManager?.findSaveByRoomCode?.(snap.roomCode, targetGid) : null;
@@ -554,6 +555,13 @@
     try {
       if (global.RoomStatCanvas?.isOpen?.()) {
         global.RoomStatCanvas.close({ returnToMenu: false, immediate: true, silent: true });
+      }
+      if (targetGid === 'sigilverse' && global.SigilverseFlipBook?.isOpen?.()) {
+        global.SigilverseFlipBook.exit(true);
+      } else if (targetGid === 'nyx_nox_nott' && global.NyxRenderer?.isInFlipBook?.()) {
+        global.NyxRenderer.exitFlipBook(true);
+      } else if (targetGid === 'polyeris' && global.PolyerisRenderer?.isInFlipBook?.()) {
+        global.PolyerisRenderer.exitFlipBook(true);
       }
       ad.restoreNetSnap(snap);
       if (targetGid === 'sigilverse') {

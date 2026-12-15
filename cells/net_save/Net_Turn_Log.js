@@ -124,7 +124,7 @@
           gameOver: !!nyx.gameOver,
           winner: deepClone(nyx.winner),
           lastMove: deepClone(nyx.lastMove),
-          players: (nyx.players || []).map(p => ({ id: p.id, captures: p.captures || 0, movesPlayed: p.movesPlayed || 0 })),
+          players: (nyx.players || []).map(p => ({ id: p.id, captures: p.captures || 0, movesPlayed: p.movesPlayed || 0, eliminated: !!p.eliminated })),
           tiles
         };
       }
@@ -169,7 +169,11 @@
         });
         (snap.players || []).forEach(sp => {
           const p = nyx.players.find(x => x.id === sp.id);
-          if (p) { p.captures = sp.captures || 0; p.movesPlayed = sp.movesPlayed || 0; }
+          if (p) {
+            p.captures = sp.captures || 0;
+            p.movesPlayed = sp.movesPlayed || 0;
+            if (sp.eliminated !== undefined) p.eliminated = !!sp.eliminated;
+          }
         });
         if (typeof snap.activePlayerIndex === 'number') nyx.activePlayerIndex = snap.activePlayerIndex;
         if (typeof snap.turnNumber === 'number') nyx.turnNumber = snap.turnNumber;

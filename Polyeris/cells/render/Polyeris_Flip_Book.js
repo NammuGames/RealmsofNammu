@@ -62,14 +62,16 @@
 
   Proto.stepFlipBookBackward = function() {
     const state = global.PolyerisState;
-    if (!state || !state.gameStarted || this.isRotating() || global.PolyerisTurnFX?.isBusy?.()) return false;
+    if (!state || !state.gameStarted || this.isRotating() || global.PolyerisTurnFX?.isBusy?.() || global.NetTurnLog?.active) return false;
     if (!state.hasFlipBookHistory?.()) return false;
 
     if (this.flipBookIdx === null) {
-      if (!this._canLocalActOnBoard()) return false;
+      if (global.PolyerisMenuAndHUD?.active || global.RoomStatCanvas?.isOpen?.() || global.PolyerisEndMatch?.isPopupOpen?.()) return false;
+      if (this.stagedMove || this.stagedRecruit || this.selectedKey) return false;
       if (state.pendingPromotion || state.pendingRecruit || state.pendingEmergencyRescue) return false;
       const targetIdx = this._findPrevNonEmptyFlipIdx(state.flipBook.entries.length);
       if (targetIdx < 0) return false;
+      global.PolyerisNPC?.cancel?.();
       this._liveFlipSnap = state.exportMatchSnapshot({ includeFlipBook: false });
       this._liveCapInspectSlot = this.capInspectSlot;
       this.clearSelection();
@@ -188,6 +190,7 @@
     this.syncCheckLockState();
     if (!silent) global.AudioSynth?.playClick?.();
     global.PolyerisMenuAndHUD?.syncAll?.();
+    if (state?.gameStarted && !state.gameOver) global.PolyerisNPC?.scheduleIfNeeded?.();
     return true;
   };
 

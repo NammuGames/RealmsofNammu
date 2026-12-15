@@ -67,6 +67,9 @@
       this.joinRejectedReason = '';
       this.pendingMatchStartSnap = null;
       this._awaitingEnterMatch = false;
+      this._autoEnterOnConnect = false;
+      this._autoEnterSave = null;
+      this._autoEnterTimer = null;
       this.turnOnlySync = true;     // Turn-only state sync for public WSS relay reliability
       this.dom = {};
 

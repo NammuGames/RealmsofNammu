@@ -54,8 +54,11 @@
       const frames = [];
       if (tlm.baseSnap) frames.push(tlm.baseSnap);
       const log = Array.isArray(tlm.hostLog) ? tlm.hostLog : [];
+      const maxViewed = Number(tlm.lastViewedSeq) || 0;
+      const hasPending = !!tlm.hasPendingEntries?.();
       for (let i = 0; i < log.length; i++) {
         const e = log[i];
+        if (hasPending && typeof e?.seq === 'number' && e.seq > maxViewed) continue;
         const snap = e?.postEnd || e?.preEnd;
         if (snap) frames.push(snap);
       }
@@ -85,8 +88,10 @@
 
     hasHistory() {
       const tlm = global.TurnLogManager;
-      if (!tlm) return false;
-      return (Array.isArray(tlm.hostLog) && tlm.hostLog.length > 0);
+      if (!tlm || !Array.isArray(tlm.hostLog) || tlm.hostLog.length === 0) return false;
+      if (!tlm.hasPendingEntries?.()) return true;
+      const maxViewed = Number(tlm.lastViewedSeq) || 0;
+      return tlm.hostLog.some(e => e && (typeof e.seq !== 'number' || e.seq <= maxViewed));
     }
 
     canEnter() {
@@ -95,9 +100,8 @@
       if (this.active || !g || !tlm) return false;
       if (!g.matchStarted || g.isMatchStarting || g.isMatchEnding || g.isSequentialPlacing) return false;
       if (global.TurnManager?.isEndingTurn || global.TurnManager?.isStartingTurn) return false;
-      if (global.TurnLogPlayer?.active || tlm.hasPendingEntries?.()) return false;
+      if (global.TurnLogPlayer?.active) return false;
       if (global.SpellManager?.isTurnTransitionBusy?.()) return false;
-      if (!g.gameOver && global.POVManager?.isSpectatingOrMismatched?.()) return false;
       if (this._hasBlockingMode()) return false;
       if (global.UndoManager?.getUndoNavState?.()?.active) return false;
       if (!this.hasHistory()) return false;

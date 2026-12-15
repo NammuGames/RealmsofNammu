@@ -98,13 +98,11 @@
     const idx = Math.max(0, Math.min((state.players?.length || 1) - 1, playerIdx ?? (state.activePlayerIndex || 0)));
     const isActiveTurnSeat = (idx === (state.activePlayerIndex || 0));
     const net = global.NetworkP2PManager;
-
-    if (!opts.fromRemote && net?.isConnected?.()) {
-      net._emit?.('PLAYER_FORFEIT', { gameId: 'sigilverse', seatIndex: idx });
-    }
+    const isOnlineLocal = !opts.fromRemote && !!net?.isConnected?.();
 
     const performDrop = () => {
       if (isActiveTurnSeat) {
+        if (isOnlineLocal) global.TurnLogManager?.beginLocalEndTurn?.();
         state.inSigilStage = false;
         state.activeMaterialMod = null;
         state.inSeekMode = false;
@@ -120,7 +118,7 @@
         state.activeDamageTiles = [];
         global.MatchOrchestrator?.saveActivePlayerFromState?.(state);
         const pName = state.getActivePlayer?.()?.name || `Player ${idx + 1}`;
-        state.showToast?.(`💀 ${pName} forfeited (0 HP)!`);
+        state.showToast?.(`💀 ${pName} resigned (0 HP)!`);
         if (global.TurnManager) {
           global.TurnManager.isEndingTurn = true;
           global.TurnManager.completeRoundAdvancement();
@@ -134,9 +132,13 @@
           targetPlayer.pendingHeal = 0;
         }
         const pName = targetPlayer?.name || `Player ${idx + 1}`;
-        state.showToast?.(`💀 ${pName} forfeited (0 HP)!`);
+        state.showToast?.(`💀 ${pName} resigned (0 HP)!`);
         global.MemoryCardManager?.saveActivePuzzleMatch?.();
         const anyAlive = (state.players || []).some(p => (p?.hp ?? 0) > 0);
+        if (isOnlineLocal) {
+          net._emit?.('PLAYER_FORFEIT', { gameId: 'sigilverse', seatIndex: idx });
+          net.syncFullState?.(anyAlive ? 'TURN' : 'TURN_END');
+        }
         if (!anyAlive) {
           global.MatchOrchestrator?.triggerMatchEndSequence?.(state, false);
         } else {
@@ -164,16 +166,8 @@
     const state = global.GameState || {};
     const net = global.NetworkP2PManager;
     const players = Array.isArray(state.players) ? state.players : [];
-    const pIdx = Math.max(0, Math.min(Math.max(0, players.length - 1), this.pausedPlayerIndex ?? (state.activePlayerIndex || 0)));
-    const pObj = players[pIdx];
-    const isActiveSeat = (pIdx === (state.activePlayerIndex || 0));
-
-    const pName = pObj?.name || `Player ${pIdx + 1}`;
-    const pScore = isActiveSeat ? (state.score || 0) : (pObj?.score || 0);
-    const curRound = state.round || 1;
     const isHost = net?.role === 'host';
     const isGuest = net?.role === 'guest';
-    const infoTitle = `${isHost ? 'Host • ' : ''}${pName} • Round ${curRound} • Score: ${pScore}`;
 
     // Build Pass Host / Receive Host pod config
     let hostTransferItem;
@@ -226,32 +220,6 @@
     }
 
     this.renderColumn('Game Paused', false, [
-      {
-        type: 'base',
-        id: 'pause-match-info',
-        title: infoTitle,
-        color: '#38bdf8',
-        onClick: () => {
-          if (!global.StatCanvas?.openForPlayerSelect || players.length <= 1) return;
-          self.close(() => {
-            global.StatCanvas.openForPlayerSelect((selectedPlayerId) => {
-              self.pausedPlayerIndex = Math.max(0, (selectedPlayerId || 1) - 1);
-              self.openInGamePause('btn-nav-menu', { keepPausedSeat: true });
-            }, {
-              returnToPause: true,
-              isSelectable: (p) => (net ? net.isSeatLocal((p.id || 1) - 1) : true)
-            });
-          });
-        }
-      },
-      {
-        type: 'base',
-        id: 'pause-resume',
-        title: '▶ Resume Game',
-        color: '#00ff88',
-        isDoubleBorder: true,
-        onClick: () => self.close()
-      },
       hostTransferItem,
       {
         type: 'base',
@@ -259,6 +227,14 @@
         title: 'Volume',
         color: '#10f000',
         onClick: () => self.pushColumn('Volume', () => self.renderVolumeColumn())
+      },
+      {
+        type: 'base',
+        id: 'pause-resume',
+        title: '▶ Resume Match',
+        color: '#00ff88',
+        isDoubleBorder: true,
+        onClick: () => self.close()
       },
       {
         type: 'base',

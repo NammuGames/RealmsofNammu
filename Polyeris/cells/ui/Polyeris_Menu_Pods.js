@@ -360,13 +360,18 @@
         this.confirmPromotionPopup?.();
         return;
       }
+      if (global.PolyerisRenderer?.isInFlipBook?.()) { global.PolyerisRenderer.stepFlipBookForward(); return; }
       const tl = global.NetTurnLog;
       if (tl && tl.gameId === 'polyeris' && (tl.hasPendingEntries() || tl.active)) {
+        const ren = global.PolyerisRenderer;
+        if (ren) {
+          ren.deactivateSpecialHighlightMode?.();
+          ren.clearSelection?.();
+        }
         tl.advanceOrSkip();
         this.syncAll();
         return;
       }
-      if (global.PolyerisRenderer?.isInFlipBook?.()) { global.PolyerisRenderer.stepFlipBookForward(); return; }
       if (global.PolyerisState?.gameOver && !global.PolyerisTurnFX?.isBusy?.() && !global.PolyerisRenderer?.isRotating?.()) {
         global.PolyerisEndMatch?.triggerEndMatch?.();
         return;
@@ -406,25 +411,27 @@
 
   Proto.handleMatchCancel = function() {
     const st = global.PolyerisState, rules = global.PolyerisRules, net = global.NetworkP2PManager, tl = global.NetTurnLog;
-    if (net?.isConnected?.() && !net.isLocalPlayersTurn?.()) return;
-    if (tl && tl.gameId === 'polyeris' && (tl.hasPendingEntries() || tl.active)) return;
-    if (this._modalPopup) {
-      if (this._modalKind === 'promotion' && st?.pendingPromotion) {
-        rules?.executePromotion?.(null, null, st);
-        global.PolyerisRenderer?._afterActionCleanup?.();
-      }
-      this._closeModalPopup?.();
-      this.syncAll();
-      return;
-    }
+    if (tl && tl.gameId === 'polyeris' && tl.active) return;
     if (global.PolyerisRenderer?.isRotating?.() || global.PolyerisTurnFX?.isBusy?.()) return;
     if (global.PolyerisRenderer?.isInFlipBook?.()) { global.PolyerisRenderer.stepFlipBookBackward(); return; }
-    if (global.PolyerisRenderer?.cancelStaging?.()) return;
-    if (st?.pendingRecruit) { st.pendingRecruit = null; this.syncAll(); return; }
-    if (st?.pendingEmergencyRescue) { rules?.declineEmergencyRescue?.(st); global.PolyerisRenderer?._afterActionCleanup?.(); return; }
-    if (st?.pendingPromotion) { rules?.executePromotion?.(null, null, st); global.PolyerisRenderer?._afterActionCleanup?.(); return; }
-    const curP = st?.getCurrentPlayer?.();
-    if (st?.gameStarted && !st.gameOver && curP && !curP.isNpc && st.hasFlipBookHistory?.()) {
+    const isSpec = !!(net?.isConnected?.() && !net.isLocalPlayersTurn?.());
+    const hasLogNext = !!(tl && tl.gameId === 'polyeris' && (tl.hasPendingEntries() || tl.active));
+    if (!isSpec && !hasLogNext) {
+      if (this._modalPopup) {
+        if (this._modalKind === 'promotion' && st?.pendingPromotion) {
+          rules?.executePromotion?.(null, null, st);
+          global.PolyerisRenderer?._afterActionCleanup?.();
+        }
+        this._closeModalPopup?.();
+        this.syncAll();
+        return;
+      }
+      if (global.PolyerisRenderer?.cancelStaging?.()) return;
+      if (st?.pendingRecruit) { st.pendingRecruit = null; this.syncAll(); return; }
+      if (st?.pendingEmergencyRescue) { rules?.declineEmergencyRescue?.(st); global.PolyerisRenderer?._afterActionCleanup?.(); return; }
+      if (st?.pendingPromotion) { rules?.executePromotion?.(null, null, st); global.PolyerisRenderer?._afterActionCleanup?.(); return; }
+    }
+    if (st?.gameStarted && st.hasFlipBookHistory?.()) {
       global.PolyerisRenderer?.stepFlipBookBackward?.();
       return;
     }

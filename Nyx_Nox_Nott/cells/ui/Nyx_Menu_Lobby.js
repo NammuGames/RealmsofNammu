@@ -357,10 +357,13 @@
     } else {
       global.NyxRenderer?.clearTransientFX?.({ keepRipplesAndArches: true });
       if (prevRadius !== nyx.boardRadius) global.NyxBoardFX?.invalidateBackground?.();
-      if (nyx.gameOver && nyx.winner?.reason === 'line') {
-        const winLines = nyx.winner.lines || (nyx.winner.lineKeys?.length >= 2 ? [nyx.winner.lineKeys] : []);
-        const winPlayer = nyx.getPlayerById?.(nyx.winner.playerId);
-        global.NyxTurnFX?.ensureWinArch?.(winLines, winPlayer?.color || 'blue');
+      if (nyx.gameOver) {
+        if (nyx.winner?.reason === 'line') {
+          const winLines = nyx.winner.lines || (nyx.winner.lineKeys?.length >= 2 ? [nyx.winner.lineKeys] : []);
+          const winPlayer = nyx.getPlayerById?.(nyx.winner.playerId);
+          global.NyxTurnFX?.ensureWinArch?.(winLines, winPlayer?.color || 'blue');
+        }
+        global.NyxEndMatch?.scheduleVictoryPopup?.();
       } else if (!global.NetTurnLog?.hasPendingEntries?.() && !global.NetTurnLog?.active) {
         global.NyxRenderer?._onTurnReady?.();
       }
@@ -436,7 +439,14 @@
     const armed = this._armedMatchId ? mc?.getSaveById?.(this._armedMatchId, 'nyx_nox_nott') : null;
     if (armed && armed.matchType !== 'Draft' && !armed.isLobbyPlaceholder && armed.snapshot) {
       if (armed.matchType === 'Guest') {
-        if (!net || net.role !== 'guest' || !net.isHostOnline?.()) { global.AudioSynth?.playCancel?.(); return; }
+        if (!net || net.role !== 'guest' || !net.isHostOnline?.()) {
+          if (net?.openSavedOnlineRoom && armed.roomCode) {
+            net.openSavedOnlineRoom(armed, { gameId: 'nyx_nox_nott', openCanvas: true, autoEnterOnConnect: true, origin: 'nyx-pod-begin-match' });
+            return;
+          }
+          global.AudioSynth?.playCancel?.();
+          return;
+        }
         if (net.pendingMatchStartSnap) { net.enterLoadedMatch?.(); return; }
       }
       this._resumeSavedMatch(armed);
@@ -445,6 +455,10 @@
     if (armed && armed.isLobbyPlaceholder) {
       if (armed.matchType === 'Guest') {
         if (net?.pendingMatchStartSnap) { net.enterLoadedMatch?.(); return; }
+        if (net?.openSavedOnlineRoom && armed.roomCode) {
+          net.openSavedOnlineRoom(armed, { gameId: 'nyx_nox_nott', openCanvas: true, autoEnterOnConnect: true, origin: 'nyx-pod-begin-match' });
+          return;
+        }
         global.AudioSynth?.playCancel?.();
         global.GameState?.showToast?.('⏳ Waiting for Host to start the match...');
         return;

@@ -89,6 +89,7 @@
       const net = global.NetworkP2PManager;
       const nextMode = options.mode || (net?._isMatchActive?.() ? 'saved_reentry' : 'lobby');
       if (options.savedMatch !== undefined) this.savedMatch = options.savedMatch;
+      this._returnToRootOnBack = !!options.returnToRoot;
 
       if (this.active) {
         this.mode = nextMode;
@@ -265,8 +266,11 @@
         return;
       }
       const wasReentry = this.isSavedReentryMode();
+      global.NetworkP2PManager?.cancelAutoEnterOnConnect?.();
       if (wasReentry) {
-        this.close({ returnToMenu: true, returnToPage: 'Lobby' });
+        const backPage = this._returnToRootOnBack ? null : 'Lobby';
+        this._returnToRootOnBack = false;
+        this.close({ returnToMenu: true, returnToPage: backPage });
         return;
       }
       const net = global.NetworkP2PManager;
@@ -286,7 +290,9 @@
     onLeavePressed() {
       const net = global.NetworkP2PManager;
       const gid = this.getActiveGameId();
+      this._returnToRootOnBack = false;
       if (net) {
+        net.cancelAutoEnterOnConnect?.();
         if (net.role === 'host') net.closeRoomAndSave?.();
         else net.leaveRoom?.();
       }

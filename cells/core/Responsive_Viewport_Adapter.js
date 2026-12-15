@@ -395,11 +395,10 @@
       const dpr = Math.min(dprCap, Math.max(1, global.devicePixelRatio || 1));
       const safe = this._readSafeInsets();
       this.safeInsets = safe;
-      // Symmetric safe-area padding: mirror largest inset on each axis so UI stays dead-center on any OS layout
+      // Horizontal symmetric safe-area padding (prevents sideways shift); vertical uses exact insets without double-charging
       const symPadX = Math.min(Math.round(visW * 0.25), Math.max(safe.left, safe.right));
-      const symPadY = Math.min(Math.round(visH * 0.25), Math.max(safe.top, safe.bottom));
       const safeW = Math.max(240, visW - symPadX * 2);
-      const safeH = Math.max(180, visH - symPadY * 2);
+      const safeH = Math.max(180, visH - safe.top - safe.bottom);
       const stageScale = Math.min(safeW / VIRTUAL_BASE_W, safeH / VIRTUAL_BASE_H);
       const virtualW = VIRTUAL_BASE_W;
       const virtualH = VIRTUAL_BASE_H;
@@ -465,19 +464,21 @@
       const isCoarseMobile = global.matchMedia?.('(pointer: coarse)')?.matches || Math.min(this.cssWidth || 999, this.cssHeight || 999) <= 560;
       this.viewportClass = this.isPortrait ? 'portrait-locked' : (isCoarseMobile ? 'compact-landscape' : 'desktop');
 
-      // Single Locked-Ratio Stage: uniform scale dead-centered inside symmetric safe-area rect over full-bleed cosmic backdrop
+      // Single Locked-Ratio Stage: horizontally dead-centered over visible viewport, vertically fitted to real safe insets
       const dpr = this.dpr || 1.0;
       const rootScale = dpr * (this.stageScale || 1.0);
       const vis = this.visibleRect || { x: 0, y: 0, w: this.cssWidth || vw, h: this.cssHeight || vh };
+      const safe = this.safeInsets || { top: 0, right: 0, bottom: 0, left: 0 };
       const centerX = (vis.x + vis.w * 0.5) * dpr;
-      const centerY = (vis.y + vis.h * 0.5) * dpr;
+      const safeTopY = (vis.y + safe.top) * dpr;
+      const safeVisH = Math.max(1, (vis.h - safe.top - safe.bottom) * dpr);
       this.sidebarScale = 1.0;
       this.podScale = 1.0;
       this.overlayScale = 1.0;
 
       if (engine.root) {
         engine.root.position.x = centerX - (vw * rootScale) * 0.5;
-        engine.root.position.y = centerY - (vh * rootScale) * 0.5;
+        engine.root.position.y = safeTopY + (safeVisH - vh * rootScale) * 0.5;
         engine.root.scale = rootScale;
       }
       if (engine.leftSidebar) engine.leftSidebar.scale = 1.0;
